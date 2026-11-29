@@ -51,6 +51,7 @@ One file per decision, named `NNNN-short-title.md`. Accepted ADRs are not edited
 | [043](0043-validated-daw-agent-run-configuration.md) | Validated run configuration for the DAW agent runtime (R5C C1) | 2026-11-24 | Proposed |
 | [044](0044-explicit-calibrated-daw-profile-selection.md) | Explicit selection between two calibrated DAW profiles (HT01) | 2026-11-26 | Proposed; extends ADR-030/032/043 |
 | [045](0045-decision-interface-v2-and-diagnosis-required-proposals.md) | Decision interface v2 and diagnosis-required proposals (policy A) | 2026-11-26 | Proposed |
+| [046](0046-objective-driven-proposals.md) | Objective-driven proposals from producer-approved measured objectives (interface v3) | 2026-11-27 | Proposed; extends ADR-045 |
 
 ## Template
 

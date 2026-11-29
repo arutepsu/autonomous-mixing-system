@@ -51,6 +51,11 @@ from autonomous_mixing.core.records.daw_export import DawExportManifest
 from autonomous_mixing.core.records.identifiers import VerificationResultId
 from autonomous_mixing.core.records.integrity import IntegrityStatus
 from autonomous_mixing.core.records.invariants import require_instance
+from autonomous_mixing.core.records.objectives import (
+    ApprovedObjective,
+    ObjectiveApprovalSet,
+    validate_objective_approvals,
+)
 from autonomous_mixing.core.records.results import Success
 from autonomous_mixing.core.records.run_report import RunReport, RunSuspended
 from autonomous_mixing.core.records.run_trace import RunJournalSnapshot, RunTraceEvent
@@ -86,6 +91,11 @@ def ordinary(
         return (progress, stop)
     if start_check is not None:
         progress, stop = start_check(progress, on_progress=on_progress)
+        if stop:
+            return (progress, stop)
+    if progress.objectives:  # ADR-046: recorded once, so a continuation or restart reloads exactly these
+        approvals = ObjectiveApprovalSet(progress.request.run_id, progress.objectives)
+        progress, stop = record(progress, approvals, identities=identities, journal=journal, on_progress=on_progress)
         if stop:
             return (progress, stop)
     progress, (status, _, _, stop, performed) = inspect(
@@ -176,6 +186,16 @@ def ordinary(
                    identities=identities, journal=journal, execute=execute, on_progress=on_progress)  # fmt: skip
 
 
+def _recorded_objectives(snapshot: RunJournalSnapshot, request: RunRequest) -> tuple[ApprovedObjective, ...]:
+    """ADR-046: the approvals recorded at the run's start (none for older traces), revalidated against the request."""
+    recorded = [e.payload for e in snapshot.events if isinstance(e.payload, ObjectiveApprovalSet)]
+    if len(recorded) > 1:
+        raise ValueError("the run's trace records its objective approvals more than once")
+    approvals = recorded[0].approvals if recorded else ()
+    validate_objective_approvals(approvals, request.configuration.criteria, request.initial_state.snapshot)
+    return approvals
+
+
 def _rounds(
     progress: RuntimeProgress,
     *,
@@ -218,6 +238,7 @@ def run(
     journal: RunJournal,
     clock: RunClock,
     identities: IdentitySource,
+    objectives: tuple[ApprovedObjective, ...] = (),
 ) -> RunReport:
     """Execute one controlled run and return its immutable NON_DURABLE report.
 
@@ -226,7 +247,8 @@ def run(
     that cannot confirm that, or a clock whose first reading is invalid, is a caller contract error
     (``ValueError``) raised before any operation. Unexpected collaborator or programming exceptions
     propagate after one best-effort terminal recording. A request with a DAW session is refused: it uses
-    ``run_daw`` (ADR-036).
+    ``run_daw`` (ADR-036). ``objectives`` (ADR-046) are producer-approved targets of the request's criteria; they are
+    validated before any operation and recorded once at the start.
     """
     require_instance(request, RunRequest, "request")
     if request.daw_session is not None:
@@ -237,7 +259,7 @@ def run(
 
     return _run(request, analyzer=analyzer, diagnosis_source=diagnosis_source, decision_maker=decision_maker, decision_evidence=decision_evidence,
                 integrity_inspector=integrity_inspector, journal=journal, clock=clock, identities=identities,
-                execute=execute)  # fmt: skip
+                execute=execute, objectives=objectives)  # fmt: skip
 
 
 def run_daw(
@@ -254,6 +276,7 @@ def run_daw(
     daw_controller: DawParameterController,
     recovery_controller: DawRecoveryController,
     export_handoff: DawExportHandoff,
+    objectives: tuple[ApprovedObjective, ...] = (),
 ) -> RunReport | RunSuspended:
     """One operator-assisted DAW run (ADR-034, ADR-036), up to its first confirmed write's export suspension.
 
@@ -274,7 +297,7 @@ def run_daw(
                           recovery_controller=recovery_controller)  # fmt: skip
     return _run(request, analyzer=analyzer, diagnosis_source=diagnosis_source, decision_maker=decision_maker, decision_evidence=decision_evidence,
                 integrity_inspector=integrity_inspector, journal=journal, clock=clock, identities=identities,
-                execute=execute, start_check=start_check)  # fmt: skip
+                execute=execute, start_check=start_check, objectives=objectives)  # fmt: skip
 
 
 def _run(
@@ -290,7 +313,10 @@ def _run(
     identities: IdentitySource,
     execute: Callable,
     start_check: Callable | None = None,
+    objectives: tuple[ApprovedObjective, ...] = (),
 ) -> RunReport | RunSuspended:
+    # ADR-046: approvals must equal targets of this run's criteria exactly; refused before any operation
+    validate_objective_approvals(objectives, request.configuration.criteria, request.initial_state.snapshot)
     if request.provider_binding is not None and (
         decision_evidence is None or decision_evidence.binding != request.provider_binding
     ):
@@ -327,6 +353,7 @@ def _run(
         roots=request.root_bindings,
         observations=(),
         diagnosed=None,
+        objectives=tuple(objectives),
     )
     step = partial(ordinary, analyzer=analyzer, clock=clock, decision_maker=decision_maker, decision_evidence=decision_evidence,
                    diagnosis_source=diagnosis_source, identities=identities, integrity_inspector=integrity_inspector,
@@ -469,6 +496,7 @@ def resume_daw(
             observations=checkpoint_record.observations, diagnosed=None,
             pending_effect=TerminationReason.REQUIRED_RECOVERY_NOT_PERFORMED,
             elapsed_before=checkpoint_event.usage.elapsed_seconds, segment_start=reading,
+            objectives=_recorded_objectives(snapshot, request),
         )  # fmt: skip
         execute = partial(execute_daw, clock=clock, identities=identities, journal=journal,
                           daw_controller=daw_controller, recovery_controller=recovery_controller,

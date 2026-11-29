@@ -142,7 +142,10 @@ class ClaudeDecisionMaker:
         self.config, self.transport, self.audit = config, transport, audit
         self.identities, self.clock = identities, clock
 
-    def decide(self, situation: Situation):
+    def decide(self, situation: Situation, objectives=()):
+        """``objectives`` (ADR-046) is the call's integrity-checked objective evidence; it is projected into the packet
+        and bounds what an objective-driven proposal may name. A replay must receive the same evidence."""
+        objectives = tuple(objectives)
         start = self.clock.read()
         call = DecisionCallKey(situation.run_id, situation.usage.decision_calls)
         found = self.audit.read(call)
@@ -163,6 +166,7 @@ class ClaudeDecisionMaker:
                 config=self.config,
                 exchange_id=record.request.exchange_id,
                 requested_at=record.request.requested_at,
+                objectives=objectives,
             )
             if expected != record.request:
                 raise ValueError("decision call conflict: situation or configuration changed")
@@ -178,7 +182,7 @@ class ClaudeDecisionMaker:
         exchange_id = self.identities.next_token()
         try:
             request = build_claude_request(
-                situation, config=self.config, exchange_id=exchange_id, requested_at=start.utc
+                situation, config=self.config, exchange_id=exchange_id, requested_at=start.utc, objectives=objectives
             )
         except (DecisionPacketTooLarge, ClaudeRequestTooLarge) as error:
             # Construction failures are local input/size failures; no provider request occurred.
@@ -221,6 +225,7 @@ class ClaudeDecisionMaker:
                 situation=situation,
                 identities=self.identities,
                 limits=ResponseLimits(self.config.max_response_bytes),
+                objectives=objectives,
             )
         if isinstance(outcome, Success):
             kind, decision, failure = ExchangeCompletion.VALID_DECISION, outcome.value.decision, None

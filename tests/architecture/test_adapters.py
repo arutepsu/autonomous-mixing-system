@@ -339,7 +339,7 @@ DECISION_AGENT_EDGES = {
     ),
     "request": (
         _r("capabilities", "context", "decision", "decision_exchange", "diagnosis", "feedback", "identifiers",
-           "invariants", "observation", "verification"),
+           "invariants", "objectives", "observation", "verification"),  # objectives: ADR-046 packet v3
         set(),
     ),
     "response": (

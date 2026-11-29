@@ -43,6 +43,7 @@ from autonomous_mixing.core.records.decision_gate import (
     EvidenceBlocked,
     InvalidResponse,
     KeepState,
+    ObjectiveNotEstablished,
     ReadyForAdmission,
     RequestContext,
 )
@@ -289,13 +290,14 @@ def test_result_records_have_exact_required_fields(record, fields):
         record()
 
 
-def test_the_result_union_is_exactly_the_six_routes():
+def test_the_result_union_is_exactly_the_seven_routes():  # ADR-046 adds ObjectiveNotEstablished
     assert typing.get_args(DecisionGateResult) == (
         InvalidResponse,
         KeepState,
         RequestContext,
         DeclineAction,
         EvidenceBlocked,
+        ObjectiveNotEstablished,
         ReadyForAdmission,
     )
 
@@ -405,9 +407,9 @@ def test_response_validation_runs_exactly_once_for_every_route(monkeypatch):
     calls = []
     real = gate_module.validate_decision_response
 
-    def counting(situation, response):
+    def counting(situation, response, approvals=None):
         calls.append(response)
-        return real(situation, response)
+        return real(situation, response, approvals)
 
     monkeypatch.setattr(gate_module, "validate_decision_response", counting)
     for decision in (KEEP, ASK, DECLINE, _decision(_proposal("c-partial"), ALL_EVIDENCE)):
@@ -420,7 +422,7 @@ def test_response_validation_runs_exactly_once_for_every_route(monkeypatch):
 def test_unexpected_validator_failures_propagate(monkeypatch):
     error = RuntimeError("validator bug")
 
-    def broken(situation, response):
+    def broken(situation, response, approvals=None):
         raise error
 
     monkeypatch.setattr(gate_module, "validate_decision_response", broken)

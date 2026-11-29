@@ -116,9 +116,14 @@ def limits(**overrides):
 
 class Continuation:
     def __init__(self, tmp_path, *, decisions, budget=None, journal=None, run_journal=None, host=None,
-                 identity_start=0, write_inputs=True):  # fmt: skip
+                 identity_start=0, write_inputs=True, criteria=None, measurements=None, definitions=None,
+                 objectives=(), diagnosis=None):  # fmt: skip
         """``run_journal`` (a factory of request and initial reference), ``host`` and ``identity_start`` let a test
-        restart a run in another process (Increment 5): a durable store, a persistent fake host, fresh identities."""
+        restart a run in another process (Increment 5): a durable store, a persistent fake host, fresh identities.
+        ``criteria``, ``measurements``, ``definitions`` and ``objectives`` (ADR-046) replace the default master-level
+        criteria and pass producer-approved objectives to the start only; a continuation reloads them from the trace."""
+        self.objectives = tuple(objectives)
+        self.diagnosis = diagnosis
         self.tmp = tmp_path
         self.inputs, self.exports = tmp_path / "inputs", tmp_path / "exports"
         self.exports.mkdir(parents=True, exist_ok=True)
@@ -135,13 +140,13 @@ class Continuation:
                                     DawParameterState(P1, Revision("r1"),
                                                       (DawTrackParameter(BINDING, 2.0, BINDING.baseline_fader),)))  # fmt: skip
         configuration = _configuration(scope=SCOPE, analysis_spec=AnalysisSpec(SPEC, (SAMPLE_RMS_DBFS,)),
-                                       criteria=CRITERIA, render_spec=RenderSpec(FL_EXPORT, RATE, 2),
+                                       criteria=criteria or CRITERIA, render_spec=RenderSpec(FL_EXPORT, RATE, 2),
                                        budget_limits=budget or limits())  # fmt: skip
         self.request = _run_request(
             initial_state=self.initial, configuration=configuration, policy=POLICY,
-            measurements=(ConditionMeasurement(ConditionId("tg"), DEFINITION),
-                          ConditionMeasurement(ConditionId("im"), DEFINITION)),
-            analysis_definitions=(DEFINITION,), alignment=ALIGNMENT,
+            measurements=measurements or (ConditionMeasurement(ConditionId("tg"), DEFINITION),
+                                          ConditionMeasurement(ConditionId("im"), DEFINITION)),
+            analysis_definitions=definitions or (DEFINITION,), alignment=ALIGNMENT,
             root_bindings=tuple(ArtifactRootBinding(m.artifact_id, "inputs") for m in members),
             stem_bindings=(StemBinding(T1, ArtifactId("s1")), StemBinding(T2, ArtifactId("s2"))),
             mix_artifact_id=ArtifactId("mix"), daw_session=SESSION,
@@ -178,12 +183,14 @@ class Continuation:
 
     def collaborators(self, clock=None):
         controller = self.world.controller
-        return dict(analyzer=self.analyzer, diagnosis_source=Diagnosis(), decision_maker=self.decider,
+        return dict(analyzer=self.analyzer, diagnosis_source=self.diagnosis or Diagnosis(), decision_maker=self.decider,
                     integrity_inspector=self.inspector, journal=self.journal, clock=clock or Clock(),
                     identities=self.identities, daw_controller=controller, recovery_controller=controller,
                     export_handoff=self.handoff)  # fmt: skip
 
     def start(self):
+        if self.objectives:
+            return run_daw(self.request, **self.collaborators(), objectives=self.objectives)
         return run_daw(self.request, **self.collaborators())
 
     def operator_export(self, suspended, master=ACCEPT, *, stem=0.3, extra=None, mono=False, tamper=False):

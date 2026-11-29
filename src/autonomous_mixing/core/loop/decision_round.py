@@ -15,6 +15,7 @@ from autonomous_mixing.core.admission.preflight import preflight_execution
 from autonomous_mixing.core.loop.budgets import check_budget
 from autonomous_mixing.core.loop.daw_execution import daw_capabilities, prepare_daw
 from autonomous_mixing.core.loop.feedback import _rejection, add_feedback
+from autonomous_mixing.core.loop.objectives import objective_evidence
 from autonomous_mixing.core.loop.observation import diagnose
 from autonomous_mixing.core.loop.runtime import (
     _invalid,
@@ -41,7 +42,7 @@ from autonomous_mixing.core.records.admission import (
 from autonomous_mixing.core.records.budgets import BudgetBlock, BudgetOperation
 from autonomous_mixing.core.records.capabilities import ActionCapabilityView
 from autonomous_mixing.core.records.coordinator_progress import PreparedCorrection, RuntimeProgress, Stop
-from autonomous_mixing.core.records.decision import Decision, DecisionResponse, ProposeAction, Situation
+from autonomous_mixing.core.records.decision import ACTION_PROPOSALS, Decision, DecisionResponse, Situation
 from autonomous_mixing.core.records.decision_evidence import DecisionEvidenceRejected, DecisionEvidenceVerified
 from autonomous_mixing.core.records.decision_exchange import call_key_of
 from autonomous_mixing.core.records.decision_gate import (
@@ -49,6 +50,7 @@ from autonomous_mixing.core.records.decision_gate import (
     EvidenceBlocked,
     InvalidResponse,
     KeepState,
+    ObjectiveNotEstablished,
     ReadyForAdmission,
     RequestContext,
 )
@@ -63,6 +65,7 @@ from autonomous_mixing.core.records.feedback import (
     PortFailureFeedback,
 )
 from autonomous_mixing.core.records.identifiers import ArtifactId, AttemptId, DecisionCallId, ExecutionId, Revision
+from autonomous_mixing.core.records.objectives import ObjectiveEvidence, ObjectiveEvidenceContradiction
 from autonomous_mixing.core.records.rendering import CandidateIdentity, ExecutionWorkspace
 from autonomous_mixing.core.records.results import PortFailure, PortFailureCode, Success
 from autonomous_mixing.core.records.run_trace import OperationKind
@@ -88,6 +91,11 @@ def decision_round(
 ) -> tuple[RuntimeProgress, Stop | PreparedCorrection | None]:
     """None means another round follows; a stop ends the run."""
     state = progress.accepted.state
+    try:  # ADR-046: contradictory recorded objective evidence stops the run before diagnosis or any decision call
+        objectives = objective_evidence(progress, state)
+    except ObjectiveEvidenceContradiction as error:
+        return (progress, (TerminationReason.RUNTIME_CONTRACT_FAILED, f"recorded objective evidence is "
+                           f"contradictory: {error}"))  # fmt: skip
     progress, (diagnosis, stop) = diagnose(
         progress,
         state,
@@ -154,9 +162,11 @@ def decision_round(
             return (progress, feedback_stop)
         if stop:
             return (progress, stop)
-        result = decision_maker.decide(situation)
+        # ADR-046: only a run with approvals passes its objective evidence; other callers keep the one-argument call
+        result = decision_maker.decide(situation, objectives) if objectives else decision_maker.decide(situation)
         if progress.request.provider_binding is not None:
-            proof = decision_evidence.verify(situation, result)
+            proof = (decision_evidence.verify(situation, result, objectives) if objectives
+                     else decision_evidence.verify(situation, result))  # fmt: skip
             actual = result.value if isinstance(result, Success) else result
             if isinstance(proof, DecisionEvidenceVerified):
                 expected_binding = progress.request.provider_binding
@@ -291,6 +301,7 @@ def decision_round(
             identities=identities,
             journal=journal,
             on_progress=on_progress,
+            objectives=objectives,
         )
         return (progress, evaluate_decision_result)
     return (progress, None)
@@ -306,10 +317,15 @@ def evaluate_decision(
     identities: IdentitySource,
     journal: RunJournal,
     on_progress: Callable[[RuntimeProgress], None],
+    objectives: tuple[ObjectiveEvidence, ...] | None = None,
 ) -> tuple[RuntimeProgress, Stop | PreparedCorrection | None]:
+    """``objectives`` is the round's integrity-checked objective evidence (ADR-046); None recomputes it."""
     state, decision = (situation.state, response.decision)
+    if objectives is None:
+        objectives = objective_evidence(progress, state)
     attempt_id = None
-    if isinstance(decision.outcome, ProposeAction) and _structurally_valid(situation, response):
+    approvals = tuple(e.approval for e in objectives)
+    if isinstance(decision.outcome, ACTION_PROPOSALS) and _structurally_valid(situation, response, approvals):
         assessment = check_budget(
             BudgetOperation.ATTEMPT,
             limits=progress.request.configuration.budget_limits,
@@ -346,7 +362,7 @@ def evaluate_decision(
         progress, attempt_id = fresh(progress, AttemptId, identities=identities, on_progress=on_progress)
         if attempt_id is None:
             return (progress, identity_failure("attempt ID"))
-    route = assess_decision(situation, response)
+    route = assess_decision(situation, response, objectives)
     progress, stop = record(progress, route, identities=identities, journal=journal, on_progress=on_progress)
     if stop:
         return (progress, stop)
@@ -441,6 +457,31 @@ def evaluate_decision(
                     f"the proposal's candidates lack sufficient available evidence: {blocked}",
                 )
             return (progress, feedback_stop_5)
+        case ObjectiveNotEstablished():
+            # ADR-046: recorded, never executed; an objective-driven engineering proposal, not a diagnosis
+            outcome = _rejection(
+                decision.outcome.action,
+                attempt_id,
+                FeedbackStage.EVIDENCE_GATE,
+                route.code.value,
+                f"the approved objective is not established for this proposal: {route.explanation}",
+            )
+            progress, feedback_stop_6 = add_feedback(
+                progress,
+                call_id,
+                state,
+                outcome,
+                decision_id=did,
+                identities=identities,
+                journal=journal,
+                on_progress=on_progress,
+            )
+            if not feedback_stop_6:
+                feedback_stop_6 = (
+                    TerminationReason.INSUFFICIENT_EVIDENCE,
+                    f"objective-driven proposal not established ({route.code.value}): {route.explanation}",
+                )
+            return (progress, feedback_stop_6)
         case ReadyForAdmission():
             progress, act_result = act(
                 progress,
@@ -591,9 +632,9 @@ def act(
     return (progress, PreparedCorrection(call_id, state, decision, attempt_id, preflight.plan))
 
 
-def _structurally_valid(situation: Situation, response: DecisionResponse) -> bool:
+def _structurally_valid(situation: Situation, response: DecisionResponse, approvals=()) -> bool:
     try:
-        validate_decision_response(situation, response)
+        validate_decision_response(situation, response, approvals)
     except ValueError:
         return False
     return True

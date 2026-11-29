@@ -1,7 +1,7 @@
 """Explicit provider input projection: ``Situation`` -> ``DecisionPacket`` (R3 Task 2; plan section 4).
 
 An allowlist projection, never ``asdict`` or the record codec: every outbound field is written here. The packet
-(schema ``autonomous_mixing.decision_packet@2``; ADR-045, Proposed) carries:
+(schema ``autonomous_mixing.decision_packet@3``; ADR-045 and ADR-046, Proposed) carries:
 
 - producer context: per-track declared role (or null: unknown), protection, preferences as verbatim **data** with
   their assertion provenance; current absolute application gain per track and which coordinate it is;
@@ -11,10 +11,15 @@ An allowlist projection, never ``asdict`` or the record codec: every outbound fi
 - diagnosis coverage and ``problem_candidates`` (diagnosed problems, never actions) with ``evidence_refs`` aliases and
   the full evidence statement (strength, uncertainty, representation, insufficiency flag, limitations, missing
   information), unchanged;
-- ``decision_options``: the explicit decision policy (a proposal must address at least one supplied problem candidate,
-  ADR-045 policy A), whether ``propose_action`` is available and the factual reasons when it is not, execution budgets
-  that are already exhausted, and the always-available ``no_change`` and ``abstain`` outcomes. Availability is derived
-  from the same facts the core validates; it grants no permission and is not a judgement that a change is needed;
+- ``decision_options``: the explicit proposal bases (a supplied problem candidate, ADR-045 policy A; and, for a run
+  with producer approvals, an approved measured objective, ADR-046), whether ``propose_action`` and
+  ``propose_objective_action`` are available and the factual reasons when not, execution budgets that are already
+  exhausted, and the always-available ``no_change`` and ``abstain`` outcomes. Availability is derived from the same
+  facts the core validates; it grants no permission and is not a judgement that a change is needed;
+- ``approved_objectives`` (ADR-046): each producer-approved target with its declared statement and declaration (a
+  recorded declaration, not authenticated proof), its track, direction and the recorded status of the current state
+  (``unmet``, ``met`` or ``unassessed``) with the evidence aliases of that check. The status is reported, not decided
+  here: the gate re-checks the recorded assessment before admission;
 - advertised ``SetTrackGain`` targets with exact bounds, protected tracks, budget limits, usage and remaining;
 - the complete prior-call history: outcome types, dispositions, stages, execution/rollback status, verification
   verdicts and checks with historical evidence values, NoChange/abstention/context-request public text, invalid
@@ -73,11 +78,13 @@ from autonomous_mixing.core.records.feedback import (
 )
 from autonomous_mixing.core.records.identifiers import Revision, VersionRef
 from autonomous_mixing.core.records.invariants import require_instance
+from autonomous_mixing.core.records.objectives import ObjectiveEvidence
 from autonomous_mixing.core.records.observation import AnalysisScope, MeasuredScalar, Observation
-from autonomous_mixing.core.records.verification import AbsoluteGuard, DeltaGuard
+from autonomous_mixing.core.records.verification import AbsoluteGuard, CheckStatus, DeltaGuard
 
-PACKET_SCHEMA = VersionRef("autonomous_mixing.decision_packet", "2")
+PACKET_SCHEMA = VersionRef("autonomous_mixing.decision_packet", "3")
 PROPOSAL_BASIS = "supplied_problem_candidate"  # ADR-045 policy A
+OBJECTIVE_BASIS = "approved_objective"  # ADR-046, only for a run with producer approvals
 ALIAS_STRATEGY = VersionRef("autonomous_mixing.alias.sha256_run_scoped", "1")
 _PREFIX = {
     AliasKind.TRACK: "trk",
@@ -115,7 +122,7 @@ SEMANTICS = {
         "current evidence"
     ),
     "references": (
-        "every reference field of the response (action.track, addressed_problem_candidates, evidence_refs) holds "
+        "action.track, addressed_objective and every item of addressed_problem_candidates and evidence_refs are each "
         'exactly one alias string copied unchanged from this packet, for example "obs-0123456789ab"; labels, '
         "values, units and commentary are never part of a reference. Explanations belong in rationale, "
         "expected_effect, explanation or justification. When this packet lists no current observation, the response "
@@ -127,7 +134,20 @@ SEMANTICS = {
     ),
     "criteria_are_not_problems": (
         "targets, improvements and guards are acceptance criteria declared before the run; they define how an "
-        "executed change would be verified. An unmet target is not a diagnosed problem and is not a proposal basis"
+        "executed change would be verified. An unmet target is not a diagnosed problem and by itself is not a proposal "
+        "basis; only a target listed in approved_objectives as an unmet approved objective can be the basis of a "
+        "propose_objective_action"
+    ),
+    "approved_objectives": (
+        "measured targets the producer approved before the run; who approved and when are recorded declarations, not "
+        "authenticated proof. status reports the recorded assessment of the current state: unmet, met or unassessed"
+    ),
+    "objective_driven": (
+        "propose_objective_action is an objective-driven engineering action toward one unmet approved objective. It is "
+        "not a diagnosed problem, not a masking correction and not evidence of perceptual improvement. The direction "
+        "rule (lower gain for a lower objective, higher for a higher one) is a limited assumption that holds for simple "
+        "linear gain on the analysed stem; an export with processing or automation need not follow it, and the fresh "
+        "export and verification decide the result"
     ),
     "capability_vs_permission": (
         "an advertised set_track_gain control and its bounds state what the controller could technically apply; "
@@ -136,7 +156,10 @@ SEMANTICS = {
     ),
     "decision_options": (
         "propose_action is available only when its listed basis exists: at least one supplied problem candidate and "
-        "at least one advertised gain control. execution_limits lists exhausted execution budgets: a proposal is "
+        "at least one advertised gain control. propose_objective_action is available only for an unmet approved "
+        "objective whose track has an advertised gain control; the two options are independent of each other, and "
+        "availability is not a recommendation. execution_limits lists exhausted execution budgets: it does not change "
+        "which options are available. A proposal is "
         "still a valid record, but the budget safeguard would refuse it before any change is applied, so nothing "
         "would be executed in this run. no_change and abstain are always available, normal, recorded outcomes; they "
         "are not failures and not success"
@@ -379,11 +402,73 @@ _ABSTENTION_MEANINGS = {
     "insufficient_evidence": "the supplied evidence does not support any proposal or a decision to keep the state",
     "missing_context": "producer context is missing; requested_context must name at least one question",
     "conflicting_constraints": "producer constraints, guards or bounds cannot all be respected by any proposal",
-    "no_justified_action": "no available action is justified by the supplied problem candidates",
+    "no_justified_action": "neither a supplied problem candidate nor an unmet approved objective justifies an available "
+    "action",
 }
 
 
-def _decision_options(situation: Situation) -> dict:
+def _objective_status(situation: Situation, evidence: ObjectiveEvidence) -> tuple[str, tuple]:
+    """The recorded status of one approval for exactly this state, criteria and observations, and its evidence IDs."""
+    assessment, check = evidence.assessment, evidence.check
+    if assessment is None or check is None:
+        return ("unassessed", ())
+    observations = {o.observation_id: o for o in situation.observations}
+    bound = (
+        assessment.assessed.state == situation.state
+        and assessment.criteria == situation.criteria
+        and len(assessment.assessed.observations) == len(situation.observations)
+        and {o.observation_id: o for o in assessment.assessed.observations} == observations
+    )
+    if not bound or any(o not in observations for o in check.evidence_ids):
+        return ("unassessed", ())
+    if check.status is CheckStatus.FAIL:
+        return ("unmet", check.evidence_ids)
+    if check.status is CheckStatus.PASS:
+        return ("met", check.evidence_ids)
+    return ("unassessed", ())
+
+
+def _approved_objectives(situation: Situation, objectives, alias: _Aliases) -> list:
+    """One document per approval, in approval order (the payload lists them sorted by alias)."""
+    documents = []
+    for evidence in objectives:
+        approval = evidence.approval
+        status, evidence_ids = _objective_status(situation, evidence)
+        documents.append(
+            {
+                "objective": alias(AliasKind.CONDITION, approval.condition_id),
+                "track": alias(AliasKind.TRACK, approval.track_id),
+                "direction": approval.direction.value,
+                "metric": [approval.metric.name, approval.metric.version],
+                "statement": approval.statement,
+                "declared_by": approval.declared_by.source_id,
+                "declared_at": approval.declared_by.recorded_at.isoformat(),
+                "status": status,
+                "evidence_refs": sorted(alias(AliasKind.CURRENT_OBSERVATION, o) for o in evidence_ids),
+            }
+        )
+    return documents
+
+
+def _objective_option(situation: Situation, objectives, documents: list, exhausted: list) -> dict:
+    """Availability of an objective-driven proposal: an unmet approved objective whose track has a gain control."""
+    if not objectives:
+        return {"available": False, "unavailable_because": ["no_approved_objective"], "eligible_objectives": [],
+                "execution_limits": exhausted}  # fmt: skip
+    gain_tracks = {a.track_id for a in situation.capabilities.gain_actions}
+    unmet, eligible = [], []
+    for evidence, document in zip(objectives, documents, strict=True):
+        if document["status"] != "unmet":
+            continue
+        unmet.append(document["objective"])
+        if evidence.approval.track_id in gain_tracks:
+            eligible.append(document["objective"])
+    reasons = [] if eligible else (["objective_not_unmet"] if not unmet else ["no_gain_control_for_objective_track"])
+    return {"available": bool(eligible), "unavailable_because": reasons, "eligible_objectives": sorted(eligible),
+            "execution_limits": exhausted}  # fmt: skip
+
+
+def _decision_options(situation: Situation, objectives=(), documents=()) -> dict:
     """The policy and factual availability of each outcome; derived from the same facts the core validates."""
     unavailable = []
     if not situation.diagnosis.candidates:
@@ -400,12 +485,13 @@ def _decision_options(situation: Situation) -> dict:
     elif limits.max_render_calls - usage.render_calls <= 0:
         exhausted.append("no_remaining_render_calls")
     return {
-        "proposal_basis": PROPOSAL_BASIS,
+        "proposal_bases": [PROPOSAL_BASIS, *([OBJECTIVE_BASIS] if objectives else [])],
         "propose_action": {
             "available": not unavailable,
             "unavailable_because": unavailable,
             "execution_limits": exhausted,
         },
+        "propose_objective_action": _objective_option(situation, objectives, list(documents), exhausted),
         "no_change": {"available": True},
         "abstain": {"available": True, "reasons": _ABSTENTION_MEANINGS},
     }
@@ -497,16 +583,21 @@ def _history(situation: Situation, alias: _Aliases) -> list:
     ]
 
 
-def project_decision_input(situation: Situation) -> tuple[str, DecisionPacketBinding]:
+def project_decision_input(situation: Situation, objectives=()) -> tuple[str, DecisionPacketBinding]:
     """The unbounded canonical outbound payload of ``situation`` and its local binding (no size check).
 
     The parser re-projects with this function and requires an exact match, so a packet is bound to the full projected
-    contents and the withheld text of its input, not only to identifiers.
+    contents and the withheld text of its input, not only to identifiers. ``objectives`` (ADR-046) is the call's
+    integrity-checked objective evidence, one record per producer approval; it is part of the projected contents.
     """
     require_instance(situation, Situation, "situation")
+    objectives = tuple(objectives)
+    for evidence in objectives:
+        require_instance(evidence, ObjectiveEvidence, "objective evidence")
     bindings = alias_bindings(situation)
     alias = _Aliases(bindings)
     capabilities = situation.capabilities
+    objective_documents = _approved_objectives(situation, objectives, alias)
     document = {
         "schema": [PACKET_SCHEMA.name, PACKET_SCHEMA.version],
         "alias_strategy": [ALIAS_STRATEGY.name, ALIAS_STRATEGY.version],
@@ -531,7 +622,8 @@ def project_decision_input(situation: Situation) -> tuple[str, DecisionPacketBin
             "coverage": [_coverage(c, alias) for c in situation.diagnosis.coverage],
             "problem_candidates": [_candidate(c, alias) for c in situation.diagnosis.candidates],
         },
-        "decision_options": _decision_options(situation),
+        "decision_options": _decision_options(situation, objectives, objective_documents),
+        "approved_objectives": sorted(objective_documents, key=lambda d: d["objective"]),
         "actions": {
             "set_track_gain": [_gain_action(a, alias) for a in capabilities.gain_actions],
             "protected_tracks": sorted(alias(AliasKind.TRACK, t) for t in situation.context.protected_track_ids),
@@ -547,11 +639,12 @@ def project_decision_input(situation: Situation) -> tuple[str, DecisionPacketBin
     return payload, binding
 
 
-def build_decision_packet(situation: Situation, *, limits: PacketLimits) -> DecisionPacket:
-    """Project ``situation`` onto the versioned outbound packet; ``DecisionPacketTooLarge`` beyond ``limits``."""
+def build_decision_packet(situation: Situation, *, limits: PacketLimits, objectives=()) -> DecisionPacket:
+    """Project ``situation`` (and its objective evidence) onto the versioned outbound packet; ``DecisionPacketTooLarge``
+    beyond ``limits``."""
     require_instance(situation, Situation, "situation")
     require_instance(limits, PacketLimits, "limits")
-    payload, binding = project_decision_input(situation)
+    payload, binding = project_decision_input(situation, objectives)
     size = len(payload.encode("utf-8"))
     if size > limits.max_payload_bytes:
         raise DecisionPacketTooLarge(

@@ -10,6 +10,7 @@ from autonomous_mixing.core.records.context import MusicalContext
 from autonomous_mixing.core.records.diagnosis import DiagnosisReport, validate_diagnosis_references
 from autonomous_mixing.core.records.feedback import DecisionHistory, validate_decision_history
 from autonomous_mixing.core.records.identifiers import (
+    ConditionId,
     ContextId,
     DecisionId,
     ObservationId,
@@ -86,6 +87,31 @@ class ProposeAction:
 
 
 @dataclass(frozen=True)
+class ProposeObjectiveAction:
+    """An objective-driven engineering proposal toward one producer-approved measured objective; not permission.
+
+    ``objective_id`` names the approved target condition (ADR-046, Proposed). It is not a diagnosed problem, a masking
+    correction or a claim of perceptual improvement. Whether the objective exists, is approved and is unmet in the
+    current recorded assessment is checked against the request by ``validate_decision_response`` and the gate.
+    """
+
+    action: Action
+    expected_effect: str
+    objective_id: ConditionId
+    justification: ActionJustification
+
+    def __post_init__(self) -> None:
+        require_instance(self.action, Action, "ProposeObjectiveAction.action")
+        require_text(self.expected_effect, "ProposeObjectiveAction.expected_effect")
+        require_instance(self.objective_id, ConditionId, "ProposeObjectiveAction.objective_id")
+        require_instance(self.justification, ActionJustification, "ProposeObjectiveAction.justification")
+
+
+# The two proposal outcomes: both carry an action that admission, budgets, control and verification handle alike.
+ACTION_PROPOSALS = (ProposeAction, ProposeObjectiveAction)
+
+
+@dataclass(frozen=True)
 class NoChange:
     """A deliberate recommendation to keep the accepted state.
 
@@ -138,7 +164,7 @@ class Decision:
     evidence_ids: tuple[ObservationId, ...]
     rationale: str
     controller: ControllerIdentity
-    outcome: ProposeAction | NoChange | Abstain
+    outcome: ProposeAction | ProposeObjectiveAction | NoChange | Abstain
 
     def __post_init__(self) -> None:
         require_instance(self.decision_id, DecisionId, "Decision.decision_id")
@@ -149,8 +175,8 @@ class Decision:
         require_tuple_of(self.evidence_ids, ObservationId, "Decision.evidence_ids", nonempty=False, distinct=True)
         require_text(self.rationale, "Decision.rationale")
         require_instance(self.controller, ControllerIdentity, "Decision.controller")
-        require_instance(self.outcome, (ProposeAction, NoChange, Abstain), "Decision.outcome")
-        if isinstance(self.outcome, ProposeAction):
+        require_instance(self.outcome, (*ACTION_PROPOSALS, NoChange, Abstain), "Decision.outcome")
+        if isinstance(self.outcome, ACTION_PROPOSALS):
             if not self.evidence_ids:
                 raise ValueError("Decision proposing an action must reference at least one observation")
             action = self.outcome.action

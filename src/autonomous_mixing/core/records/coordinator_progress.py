@@ -12,12 +12,13 @@ from autonomous_mixing.core.records.admission import StemBinding
 from autonomous_mixing.core.records.budgets import BudgetUsage
 from autonomous_mixing.core.records.coordinator_runtime import ClockReading, RunRequest
 from autonomous_mixing.core.records.daw_correction import DawCorrectionPlan
-from autonomous_mixing.core.records.decision import Decision, ProposeAction
+from autonomous_mixing.core.records.decision import ACTION_PROPOSALS, Decision
 from autonomous_mixing.core.records.diagnosis import DiagnosisReport
 from autonomous_mixing.core.records.feedback import DecisionFeedback
 from autonomous_mixing.core.records.identifiers import ArtifactId, AttemptId, DecisionCallId, ExecutionId, Revision
 from autonomous_mixing.core.records.integrity import ArtifactRootBinding
 from autonomous_mixing.core.records.invariants import require_finite, require_instance, require_text, require_tuple_of
+from autonomous_mixing.core.records.objectives import ApprovedObjective
 from autonomous_mixing.core.records.project import ProjectState
 from autonomous_mixing.core.records.rendering import RenderPlan
 from autonomous_mixing.core.records.run_trace import RunTraceEvent
@@ -66,6 +67,8 @@ class RuntimeProgress:
     # resumed run starts a new segment, so the operator pause is never charged. Offline runs keep one segment.
     elapsed_before: float = 0.0
     segment_start: ClockReading | None = None
+    # ADR-046: the run's producer-approved objectives (recorded once at the start; a continuation reloads them)
+    objectives: tuple[ApprovedObjective, ...] = ()
 
     def __post_init__(self) -> None:
         for name, cls in (
@@ -86,6 +89,7 @@ class RuntimeProgress:
             ("stems", StemBinding),
             ("roots", ArtifactRootBinding),
             ("observations", StateEvidence),
+            ("objectives", ApprovedObjective),
         ):
             require_tuple_of(getattr(self, name), cls, f"RuntimeProgress.{name}", nonempty=False, distinct=False)
         for name in ("recording_ok", "authority_known", "restored_last"):
@@ -127,7 +131,7 @@ class PreparedCorrection:
             ("plan", (RenderPlan, DawCorrectionPlan)),
         ):
             require_instance(getattr(self, name), cls, f"PreparedCorrection.{name}")
-        if not isinstance(self.decision.outcome, ProposeAction):
+        if not isinstance(self.decision.outcome, ACTION_PROPOSALS):
             raise ValueError("PreparedCorrection requires a proposed action")
         if (self.before.project_id, self.before.revision) != (self.plan.project_id, self.plan.before_revision):
             raise ValueError("PreparedCorrection before state differs from its plan")

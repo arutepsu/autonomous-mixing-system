@@ -4,9 +4,21 @@ from collections.abc import Iterable
 from typing import Protocol
 
 from autonomous_mixing.core.records.context import MusicalContext
-from autonomous_mixing.core.records.decision import Decision, DecisionResponse, ProposeAction, Situation
+from autonomous_mixing.core.records.decision import (
+    ACTION_PROPOSALS,
+    Decision,
+    DecisionResponse,
+    ProposeAction,
+    ProposeObjectiveAction,
+    Situation,
+)
 from autonomous_mixing.core.records.identifiers import ObservationId
 from autonomous_mixing.core.records.invariants import require_instance
+from autonomous_mixing.core.records.objectives import (
+    ApprovedObjective,
+    ObjectiveEvidence,
+    validate_objective_approvals,
+)
 from autonomous_mixing.core.records.observation import Observation
 from autonomous_mixing.core.records.project import ProjectSnapshot
 from autonomous_mixing.core.records.results import PortResult
@@ -20,17 +32,44 @@ class DecisionMaker(Protocol):
     execute.
     """
 
-    def decide(self, request: Situation) -> PortResult[DecisionResponse]: ...
+    def decide(
+        self, request: Situation, objectives: tuple[ObjectiveEvidence, ...] = ()
+    ) -> PortResult[DecisionResponse]: ...
 
 
-def validate_decision_response(request: Situation, response: DecisionResponse) -> None:
+def validate_decision_response(
+    request: Situation, response: DecisionResponse, approvals: tuple[ApprovedObjective, ...] = ()
+) -> None:
     """Check a decision's structural references and controller identity against its request.
 
     For a proposed action, every selected candidate must exist in ``request.diagnosis`` and all of its
     evidence must be among the decision's evidence IDs (extra evidence is allowed; unselected candidates
-    impose nothing). NoChange and Abstain pass this structural check. This is not a semantic evidence gate:
-    it does not judge whether the evidence is sufficient, the action justified or permitted.
+    impose nothing). An objective-driven proposal (ADR-046) must name one of ``approvals``, which must equal targets
+    of ``request.criteria`` exactly; the default ``()`` approves nothing, so such a proposal is invalid for every
+    caller that does not pass the run's approvals. NoChange and Abstain pass this structural
+    check. This is not a semantic evidence gate: it does not judge whether the evidence is sufficient, an objective
+    unmet, the action justified or permitted.
     """
+    _validate_structure(request, response)
+    decision = response.decision
+    if isinstance(decision.outcome, ProposeObjectiveAction):
+        validate_objective_approvals(approvals, request.criteria, request.state.snapshot)
+        if decision.outcome.objective_id not in {a.condition_id for a in approvals}:
+            raise ValueError(f"objective-driven proposal names {decision.outcome.objective_id}, which is not an "
+                             "approved objective of this run")  # fmt: skip
+
+
+def validate_gated_decision_response(request: Situation, response: DecisionResponse) -> None:
+    """The structural re-check after the mandatory decision gate (admission, its preflight and DAW reruns).
+
+    It checks references, controller, selected candidates and the action's track exactly as
+    ``validate_decision_response`` does, but it does not assess objective approval (ADR-046): the gate, which
+    always receives the run's approvals, established that before admission. Never use it in place of the gate.
+    """
+    _validate_structure(request, response)
+
+
+def _validate_structure(request: Situation, response: DecisionResponse) -> None:
     require_instance(request, Situation, "request")
     require_instance(response, DecisionResponse, "response")
     decision = response.decision
@@ -90,6 +129,6 @@ def validate_decision_references(
     for observation_id in decision.evidence_ids:
         by_id[observation_id].scope.validate_against(snapshot)
 
-    if isinstance(decision.outcome, ProposeAction):
+    if isinstance(decision.outcome, ACTION_PROPOSALS):
         target = decision.outcome.action.operation.track_id
         snapshot.require_known_tracks((target,), "proposed action target")

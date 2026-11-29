@@ -2,7 +2,7 @@
 
 from autonomous_mixing.core.loop.transitions import validate_gain_execution
 from autonomous_mixing.core.records.actions import Action
-from autonomous_mixing.core.records.decision import Decision, ProposeAction
+from autonomous_mixing.core.records.decision import ACTION_PROPOSALS, Decision
 from autonomous_mixing.core.records.project import ProjectState
 from autonomous_mixing.core.records.run import CorrectionAttempt, RunRecord
 from autonomous_mixing.core.verification.consistency import validate_verification_references
@@ -44,8 +44,8 @@ def validate_attempt_references(attempt: CorrectionAttempt, run: RunRecord, deci
         raise ValueError(f"attempt belongs to run {attempt.run_id}, not {run.run_id}")
     if attempt.decision_id != decision.decision_id:
         raise ValueError(f"attempt refers to decision {attempt.decision_id}, not {decision.decision_id}")
-    if not isinstance(decision.outcome, ProposeAction):
-        raise ValueError("attempt requires a decision with a ProposeAction outcome")
+    if not isinstance(decision.outcome, ACTION_PROPOSALS):
+        raise ValueError("attempt requires a decision with a proposal outcome")
     action = decision.outcome.action
     if action.action_id != attempt.action_id:
         raise ValueError(f"decision action {action.action_id} does not match attempt action {attempt.action_id}")

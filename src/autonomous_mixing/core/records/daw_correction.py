@@ -29,7 +29,7 @@ from autonomous_mixing.core.records.daw_export import (
     RoutingUnknownError,
     daw_export_coverage_problem,
 )
-from autonomous_mixing.core.records.decision import Decision, ProposeAction
+from autonomous_mixing.core.records.decision import ACTION_PROPOSALS, Decision
 from autonomous_mixing.core.records.feedback import DecisionFeedback
 from autonomous_mixing.core.records.identifiers import (
     ArtifactId,
@@ -298,7 +298,7 @@ class DawCorrectionSuspended:
             raise ValueError("DawCorrectionSuspended.roots must bind every current artifact of the before state")
 
     def _check_correction(self) -> None:
-        if not isinstance(self.decision.outcome, ProposeAction):
+        if not isinstance(self.decision.outcome, ACTION_PROPOSALS):
             raise ValueError("DawCorrectionSuspended requires a proposed action")
         action, plan = self.decision.outcome.action, self.plan
         if (action.project_id, action.expected_revision) != (self.before.project_id, self.before.revision):

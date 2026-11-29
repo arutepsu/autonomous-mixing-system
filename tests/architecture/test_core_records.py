@@ -91,6 +91,17 @@ ALLOWED_RECORD_IMPORTS = {
         "termination",
         "run_trace",
         "coordinator_runtime",
+        "objectives",  # ADR-046: the run's approved objectives
+    },
+    # ADR-046 (2026-11-26): producer-approved objectives and their recorded assessment evidence
+    "objectives": {
+        "context",
+        "identifiers",
+        "invariants",
+        "observation",
+        "project",
+        "verification",
+        "verification_assessment",
     },
     "identifiers": {"invariants"},
     "invariants": set(),
@@ -216,6 +227,7 @@ ALLOWED_RECORD_IMPORTS = {
         "termination",
         "verification",
         "verification_assessment",
+        "objectives",  # ADR-046: ObjectiveApprovalSet
     },
     "run_report": {
         "acceptance",
@@ -483,6 +495,8 @@ INVENTORY = {
         "ControllerIdentity",
         "ActionJustification",  # increment 2E
         "ProposeAction",
+        "ProposeObjectiveAction",  # ADR-046
+        "ACTION_PROPOSALS",  # ADR-046
         "NoChange",  # increment 2E
         "AbstentionReason",
         "Abstain",
@@ -496,8 +510,18 @@ INVENTORY = {
         "RequestContext",
         "DeclineAction",
         "EvidenceBlocked",
+        "ObjectiveGateCode",  # ADR-046
+        "ObjectiveNotEstablished",  # ADR-046
         "ReadyForAdmission",
         "DecisionGateResult",
+    ),
+    "objectives": (  # ADR-046
+        "ObjectiveDirection",
+        "ApprovedObjective",
+        "validate_objective_approvals",
+        "ObjectiveEvidence",
+        "ObjectiveEvidenceContradiction",
+        "ObjectiveApprovalSet",
     ),
     "analysis": (
         "AnalysisEvidenceReference",

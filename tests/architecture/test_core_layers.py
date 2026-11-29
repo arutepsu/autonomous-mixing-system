@@ -103,7 +103,12 @@ BEHAVIOR_INVENTORY = {
         "validate_run_journal_snapshot",
     ),
     "ports.analysis": ("AudioAnalyzer", "validate_analysis_response"),
-    "ports.decision": ("DecisionMaker", "validate_decision_response", "validate_decision_references"),
+    "ports.decision": (
+        "DecisionMaker",
+        "validate_decision_response",
+        "validate_gated_decision_response",  # ADR-046: admission's post-gate re-check
+        "validate_decision_references",
+    ),
     "ports.decision_audit": ("DecisionAuditTrail", "permits_dispatch"),  # R3 decision packet/audit, 2026-11-22
     "ports.rendering": ("Renderer", "validate_rendered_candidate"),
     "ports.daw": ("DawParameterController", "validate_daw_inspection", "validate_daw_apply_outcome"),  # 2026-11-18
@@ -144,6 +149,7 @@ BEHAVIOR_INVENTORY = {
     "loop.transitions": ("validate_gain_execution", "derive_candidate_project_state"),
     "loop.references": ("validate_attempt_references",),
     "loop.budgets": ("check_budget",),
+    "loop.objectives": ("objective_evidence",),  # ADR-046
     "loop.verification_routing": ("route_verification",),
     "loop.acceptance": ("validate_acceptance_event",),
     "loop.coordinator": (

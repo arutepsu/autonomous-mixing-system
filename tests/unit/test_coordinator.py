@@ -221,10 +221,11 @@ def fail(code=PortFailureCode.UNAVAILABLE, retryable=True):
 
 class Decider:
     def __init__(self, *responses):
-        self.responses, self.situations = list(responses), []
+        self.responses, self.situations, self.objectives = list(responses), [], []
 
-    def decide(self, situation):
+    def decide(self, situation, objectives=()):
         self.situations.append(situation)
+        self.objectives.append(tuple(objectives))  # ADR-046: the call's objective evidence, if the run has approvals
         return self.responses[len(self.situations) - 1](situation, len(self.situations))
 
 

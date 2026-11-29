@@ -751,7 +751,7 @@ def _abstain_decision() -> Decision:
         (lambda: _accepted(run="run-9"), _run, _decision, "run"),
         (lambda: _accepted(decision="d9"), _run, _decision, "decision"),
         (_accepted, _run, lambda: _decision(action="x9"), "action"),
-        (_accepted, _run, _abstain_decision, "ProposeAction"),
+        (_accepted, _run, _abstain_decision, "proposal outcome"),
         (_accepted, lambda: _run(project="p9"), _decision, "project"),
         (_accepted, _run, lambda: _decision(project="p9"), "project"),
         (_accepted, _run, lambda: _decision("r0"), "revision"),

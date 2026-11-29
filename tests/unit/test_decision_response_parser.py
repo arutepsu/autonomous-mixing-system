@@ -239,7 +239,15 @@ def test_schema_violations_are_invalid(packet, s, change):
 
 
 def test_missing_keys_are_invalid(packet, s):
-    for key in ("type", "action", "addressed_problem_candidates", "evidence_refs", "expected_effect", "rationale", "justification"):
+    for key in (
+        "type",
+        "action",
+        "addressed_problem_candidates",
+        "evidence_refs",
+        "expected_effect",
+        "rationale",
+        "justification",
+    ):
         document = proposal(packet)
         del document[key]
         invalid(parse(document, packet, s))
@@ -327,9 +335,9 @@ def test_a_packet_for_another_call_or_state_is_a_wiring_error(packet, s):
 
 def test_response_schema_is_versioned_canonical_and_closed():
     schema = json.loads(RESPONSE_JSON_SCHEMA)
-    assert RESPONSE_SCHEMA.version == "2"
+    assert RESPONSE_SCHEMA.version == "3"
     variants = {v["properties"]["type"]["const"] for v in schema["oneOf"]}
-    assert variants == {"propose_action", "no_change", "abstain"}
+    assert variants == {"propose_action", "propose_objective_action", "no_change", "abstain"}  # v3: ADR-046
     assert all(v["additionalProperties"] is False for v in schema["oneOf"])
 
 

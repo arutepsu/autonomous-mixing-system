@@ -55,6 +55,7 @@ from autonomous_mixing.core.records.masking_measurement import (
     QualificationStatus,
 )
 from autonomous_mixing.core.records.mix import MixRecipe, ProcessingSpec
+from autonomous_mixing.core.records.objectives import ApprovedObjective
 from autonomous_mixing.core.records.observation import AnalysisScope, AnalysisSpec, RenderSpec
 from autonomous_mixing.core.records.project import ProjectState
 from autonomous_mixing.core.records.run import RunConfiguration
@@ -63,6 +64,7 @@ from autonomous_mixing.core.records.verification_assessment import ConditionMeas
 from autonomous_mixing.core.records.verification_evidence import MeasurementDefinition, SourceRequirement
 
 SCHEMA = 1
+RUN_SCHEMAS = (1, 2)  # run file: schema 2 adds the explicit objective_approvals list (ADR-046)
 TOOL_SCHEMAS = (1, 2)  # tool configuration: schema 2 adds the explicit daw_profile selection
 _RUN_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
@@ -468,6 +470,8 @@ class DawRunConfig:
     provider: ClaudeConfig
     max_evidence_bytes: int
     max_audit_record_bytes: int
+    # ADR-046: producer-approved objectives (run-file schema 2); empty for schema 1. Frozen by DawAgentRuntime.create.
+    objective_approvals: tuple[ApprovedObjective, ...] = ()
 
     def _request(self, run_id: RunId, tool: DawToolConfig, specification: VersionRef, diagnostics) -> RunRequest:
         run, session = self.run, self.session
@@ -506,16 +510,34 @@ class DawRunConfig:
 
 
 def load_run_config(path: Path, tool: DawToolConfig) -> DawRunConfig:
-    """Read, validate and decode a run file (schema 1) against the tool configuration ``tool``.
+    """Read, validate and decode a run file (schema 1 or 2) against the tool configuration ``tool``.
+
+    Schema 2 requires the explicit ``objective_approvals`` list (ADR-046; it may be empty); schema 1 refuses that key.
 
     Raises ``ConfigError`` naming the key path; nothing is written and no device or provider is contacted.
     """
     from autonomous_mixing.adapters.dsp_analysis.file_analyzer import ANALYZER as LEVEL_ANALYZER
 
     path = Path(path)
-    data = _envelope(read_strict_json(path), "", _TOP)
-    if type(data["schema"]) is not int or data["schema"] != SCHEMA:
-        raise ConfigError(f"schema: must be {SCHEMA}")
+    raw_top = read_strict_json(path)
+    if not isinstance(raw_top, dict):
+        _envelope(raw_top, "", _TOP)  # the original "must be an object" refusal
+    if "schema" not in raw_top:
+        raise ConfigError("schema: missing")
+    schema = raw_top["schema"]
+    if type(schema) is not int or schema not in RUN_SCHEMAS:
+        raise ConfigError(f"schema: must be one of {RUN_SCHEMAS}")
+    if schema == 1 and isinstance(raw_top, dict) and "objective_approvals" in raw_top:
+        raise ConfigError("objective_approvals: not allowed in schema 1 (use schema 2)")
+    if schema == 2 and "objective_approvals" not in raw_top:
+        raise ConfigError("objective_approvals: missing (required by schema 2; an empty list declares none)")
+    data = _envelope(raw_top, "", _TOP if schema == 1 else (*_TOP, "objective_approvals"))
+    approvals = ()
+    if schema == 2:
+        approvals = _records(data["objective_approvals"], "objective_approvals", ApprovedObjective, nonempty=False)
+        conditions = [a.condition_id for a in approvals]
+        if len(set(conditions)) != len(conditions):
+            raise ConfigError("objective_approvals: duplicate approval of one condition")
     if data["kind"] != RUN_CONFIG_KIND:
         raise ConfigError(f"kind: must be {RUN_CONFIG_KIND!r}")
     roots = dict(tool.roots)
@@ -595,4 +617,5 @@ def load_run_config(path: Path, tool: DawToolConfig) -> DawRunConfig:
         path, run, tuple(definitions), tuple(measurements), session, preparation, frozenset(alignments), claude,
         _positive_int(limits["max_evidence_bytes"], "limits.max_evidence_bytes"),
         _positive_int(limits["max_audit_record_bytes"], "limits.max_audit_record_bytes"),
+        approvals,
     )  # fmt: skip

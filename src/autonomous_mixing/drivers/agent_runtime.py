@@ -4,6 +4,7 @@ The caller supplies producer configuration via a typed RunRequest factory. Only 
 identities are injectable; measurement, diagnosis, audit, admission, verification and recovery remain real.
 """
 
+import hashlib
 import json
 from collections.abc import Callable
 from contextlib import ExitStack
@@ -21,7 +22,7 @@ from autonomous_mixing.adapters.dsp_analysis.analysis_router import AnalysisRout
 from autonomous_mixing.adapters.dsp_analysis.directional_analysis import ANALYZER as P1_ANALYZER
 from autonomous_mixing.adapters.dsp_analysis.directional_analysis import DirectionalMaskingAnalyzer
 from autonomous_mixing.adapters.dsp_analysis.file_analyzer import ANALYZER as LEVEL_ANALYZER
-from autonomous_mixing.adapters.dsp_analysis.file_analyzer import FileAudioAnalyzer
+from autonomous_mixing.adapters.dsp_analysis.file_analyzer import SAMPLE_PEAK_DBFS, SAMPLE_RMS_DBFS, FileAudioAnalyzer
 from autonomous_mixing.adapters.dsp_analysis.masking_preparation import (
     MaskingPreparer,
     PreparationStoreError,
@@ -31,6 +32,7 @@ from autonomous_mixing.adapters.fl_studio.controller import FlStudioParameterCon
 from autonomous_mixing.adapters.fl_studio.journal import SqliteCommandJournal
 from autonomous_mixing.adapters.fl_studio.transport import WinMMTransport
 from autonomous_mixing.adapters.journal.decision_exchange import SqliteDecisionExchangeStore
+from autonomous_mixing.adapters.journal.record_codec import decode, dumps, encode
 from autonomous_mixing.adapters.journal.sqlite_run import RunStoreBusy, RunStoreError, SqliteRunJournal
 from autonomous_mixing.adapters.rendering.export_handoff import FileExportHandoff
 from autonomous_mixing.adapters.rendering.state_integrity import FileStateIntegrityInspector
@@ -55,6 +57,11 @@ from autonomous_mixing.core.records.masking_measurement import (
     MaskingMeasurementPlan,
     MaskingPreparationRequest,
     bound_specification,
+)
+from autonomous_mixing.core.records.objectives import (
+    ApprovedObjective,
+    ObjectiveApprovalSet,
+    validate_objective_approvals,
 )
 from autonomous_mixing.core.records.observation import AnalysisScope
 from autonomous_mixing.core.records.provider_run import DawAgentBinding
@@ -99,7 +106,71 @@ def _validate(config, run_id, provider_config, api_key, *, recorded_provider=Fal
     config.store_path(run_id.value)  # existing bounded local run-ID validation
 
 
-def _settings(config, run_id, max_evidence_bytes, max_audit_record_bytes, known_alignments):
+# ADR-046: an approved objective must be a single-stem level target whose value follows simple linear gain on that
+# stem. This is a limited assumption used only for the direction check; DAW processing need not follow it.
+ELIGIBLE_OBJECTIVE_METRICS = frozenset({SAMPLE_RMS_DBFS, SAMPLE_PEAK_DBFS})
+
+
+def _objective_text(approvals) -> str:
+    return dumps(encode(tuple(approvals)))
+
+
+def _early_objective_checks(approvals, created_at) -> None:
+    """Checks that need no request: record types, eligible metrics, and declarations no later than run creation."""
+    approvals = tuple(approvals)
+    if any(not isinstance(a, ApprovedObjective) for a in approvals):
+        raise ValueError("objective approvals must be ApprovedObjective records")
+    for approval in approvals:
+        if approval.metric not in ELIGIBLE_OBJECTIVE_METRICS:
+            raise ValueError(f"objective {approval.condition_id}: {approval.metric.name}@{approval.metric.version} is "
+                             "not an eligible objective metric (single-stem sample RMS or peak in dBFS only)")  # fmt: skip
+        if approval.declared_by.recorded_at > created_at:
+            raise ValueError(f"objective {approval.condition_id}: the approval is declared after run creation; it must "
+                             "be declared before the run is created")  # fmt: skip
+
+
+def _request_objective_checks(approvals, request) -> None:
+    """Exact targets of the run's criteria, each measured on its own track's stem only."""
+    validate_objective_approvals(tuple(approvals), request.configuration.criteria, request.initial_state.snapshot)
+    measured = {m.condition_id: m.definition for m in request.measurements}
+    for approval in approvals:
+        sources = measured[approval.condition_id].sources
+        if (
+            len(sources) != 1
+            or sources[0].kind is not ArtifactKind.STEM
+            or sources[0].source_track_ids != (approval.track_id,)
+        ):
+            raise ValueError(f"objective {approval.condition_id} must be measured on its own track's stem only")
+
+
+def _frozen_objectives(directory, digest, snapshot, request):
+    """Reload the approvals frozen at creation (ADR-046); every mismatch refuses before any transport exists."""
+    folder = directory / "objectives"
+    recorded = [e.payload for e in snapshot.events if isinstance(e.payload, ObjectiveApprovalSet)]
+    if digest is None:
+        if folder.exists() or recorded:
+            raise RuntimeRefusal("objective approval artifacts exist although the run recorded no approval digest")
+        return ()
+    names = sorted(p.name for p in folder.iterdir()) if folder.is_dir() else []
+    if names != [f"{digest}.json"]:
+        raise RuntimeRefusal("the frozen objective approvals are missing or accompanied by other files")
+    data = (folder / f"{digest}.json").read_bytes()
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise RuntimeRefusal("the frozen objective approvals were altered after run creation")
+    try:
+        approvals = decode(json.loads(data.decode("utf-8")))
+        if not isinstance(approvals, tuple) or not approvals:
+            raise ValueError("not a nonempty tuple of approvals")
+        _request_objective_checks(approvals, request)
+    except (ValueError, UnicodeDecodeError) as error:
+        raise RuntimeRefusal(f"the frozen objective approvals are unusable: {error}") from error
+    if len(recorded) != 1 or recorded[0].approvals != approvals:
+        raise RuntimeRefusal("the run's recorded objective approvals are not exactly one set equal to the frozen "
+                             f"approvals ({len(recorded)} recorded)")  # fmt: skip
+    return approvals
+
+
+def _settings(config, run_id, max_evidence_bytes, max_audit_record_bytes, known_alignments, objectives_digest=None):
     return canonical_json(
         {
             "schema": 1,
@@ -114,6 +185,8 @@ def _settings(config, run_id, max_evidence_bytes, max_audit_record_bytes, known_
             "max_evidence_bytes": _positive(max_evidence_bytes, "evidence limit"),
             "max_audit_record_bytes": _positive(max_audit_record_bytes, "audit limit"),
             "known_alignments": sorted([m.name, m.version] for m in known_alignments),
+            # ADR-046: present only for a run with producer approvals, so earlier bindings stay byte-identical
+            **({"objective_approvals_sha256": objectives_digest} if objectives_digest is not None else {}),
         }
     )
 
@@ -142,8 +215,12 @@ class DawAgentRuntime:
         identities: IdentitySource | None = None,
         provider_transport_factory: Callable | None = None,
         fl_transport_factory: Callable | None = None,
+        objective_approvals: tuple[ApprovedObjective, ...] = (),
     ) -> "DawAgentRuntime":
+        """``objective_approvals`` (ADR-046) are producer-approved targets: checked, frozen as a content-addressed file
+        whose digest the binding records, recorded once in the trace at the start and reloaded on reopen."""
         _validate(config, run_id, provider_config, api_key)
+        approvals = tuple(objective_approvals)
         require_instance(preparation, MaskingPreparationRequest, "preparation")
         if preparation.experimental_policy is None:
             raise ValueError("an explicit experimental policy is required")
@@ -151,8 +228,12 @@ class DawAgentRuntime:
             raise ValueError("a typed request factory is required")
         if not isinstance(known_alignments, frozenset) or any(not isinstance(m, VersionRef) for m in known_alignments):
             raise ValueError("known alignments must be an explicit frozenset of method references")
-        settings = _settings(config, run_id, max_evidence_bytes, max_audit_record_bytes, known_alignments)
         clock, identities = clock or SystemClock(), identities or UuidIdentitySource()
+        objective_text = _objective_text(approvals) if approvals else None
+        if approvals:
+            _early_objective_checks(approvals, clock.read().utc)
+        digest = hashlib.sha256(objective_text.encode("utf-8")).hexdigest() if approvals else None
+        settings = _settings(config, run_id, max_evidence_bytes, max_audit_record_bytes, known_alignments, digest)
         directory = config.run_store_dir / (run_id.value + ".runtime")
         if config.store_path(run_id.value).exists() or directory.exists():
             raise RuntimeRefusal("run store or runtime artifacts already exist; never overwrite/reprepare")
@@ -210,6 +291,11 @@ class DawAgentRuntime:
         if plan.prepared.profile != preparation.profile:
             raise ValueError("the prepared P1 ingress profile differs from the preparation request")
         cls._preflight(config, request, plan.prepared.profile, preparation)
+        if approvals:
+            _request_objective_checks(approvals, request)
+            (directory / "objectives").mkdir()
+            with open(directory / "objectives" / f"{digest}.json", "x", encoding="utf-8", newline="") as frozen:
+                frozen.write(objective_text)
         instance = cls._assemble(
             config,
             request,
@@ -221,6 +307,7 @@ class DawAgentRuntime:
             provider_transport_factory,
             fl_transport_factory,
             create=True,
+            objectives=approvals,
         )
         return instance
 
@@ -332,6 +419,7 @@ class DawAgentRuntime:
                 local["max_evidence_bytes"],
                 local["max_audit_record_bytes"],
                 frozenset(VersionRef(*m) for m in local["known_alignments"]),
+                local.get("objective_approvals_sha256"),
             )
             if expected != binding.runtime_settings or (binding.provider, binding.prompt, binding.response_schema) != (
                 provider_identity(provider_config),
@@ -340,6 +428,7 @@ class DawAgentRuntime:
             ):
                 raise RuntimeRefusal("runtime/provider configuration drifted from the recorded run")
             directory = config.run_store_dir / (run_id.value + ".runtime")
+            objectives = _frozen_objectives(directory, local.get("objective_approvals_sha256"), snapshot.value, request)
             instance = cls._assemble(
                 config,
                 request,
@@ -352,6 +441,7 @@ class DawAgentRuntime:
                 fl_transport_factory,
                 create=False,
                 journal=journal,
+                objectives=objectives,
             )
         except BaseException:
             journal.close()
@@ -386,6 +476,7 @@ class DawAgentRuntime:
         *,
         create,
         journal=None,
+        objectives=(),
     ):
         stack = ExitStack()
         try:
@@ -393,6 +484,7 @@ class DawAgentRuntime:
             self._stack, self._closed = stack, False
             self.request, self.config, self.clock, self.identities = request, config, clock, identities
             self.suspended = None
+            self.objectives = tuple(objectives)
             settings = json.loads(request.provider_binding.runtime_settings)
             policy = request.provider_binding.diagnosis_policy
             plan = policy.measurement_plan
@@ -514,7 +606,8 @@ class DawAgentRuntime:
         )
 
     def start(self):
-        result = run_daw(self.request, **self._collaborators())
+        extra = {"objectives": self.objectives} if self.objectives else {}
+        result = run_daw(self.request, **self._collaborators(), **extra)
         self.suspended = result if isinstance(result, RunSuspended) else None
         return result
 

@@ -1,5 +1,9 @@
 """Strict structured-response parsing: recorded public response -> ``DecisionResponse`` (R3 Task 3; plan section 4).
 
+Version 3 (ADR-046, Proposed) adds ``propose_objective_action``: one ``addressed_objective`` (a single condition alias of
+an approved objective, never a list), an action and ``evidence_refs``; it is offered only when the packet lists an
+eligible objective, and the strict validator with the run's approvals decides whether the alias names one.
+
 Version 2 (ADR-045, Proposed): the reference fields are named ``addressed_problem_candidates`` and ``evidence_refs``;
 ``response_schema_for`` restricts the provider-side schema of one call to that packet's exact aliases (string enums,
 never empty) and omits ``propose_action`` when the packet states it is unavailable. That restriction only assists the
@@ -23,7 +27,7 @@ Input is the ``RecordedDecisionResponse`` (already persisted public bytes), neve
    whitespace, prose, fence or trailing data; duplicate keys and NaN/Infinity refused; nesting beyond the decoder's
    depth limit and integer literals beyond the interpreter's digit limit are invalid (review fix 2026-11-22), with no
    global limit raised.
-4. Schema ``autonomous_mixing.decision_response@2`` (``RESPONSE_JSON_SCHEMA``): exact keys per variant
+4. Schema ``autonomous_mixing.decision_response@3`` (``RESPONSE_JSON_SCHEMA``): exact keys per variant
    (``propose_action``, ``no_change``, ``abstain``), typed values, finite numbers (booleans are not numbers), exactly
    one ``set_track_gain`` action. The model cannot supply identities, bindings, policy, criteria or budgets.
 5. Aliases: the target must be a track alias, candidates candidate aliases, evidence **current** observation aliases;
@@ -53,6 +57,7 @@ from autonomous_mixing.core.records.decision import (
     DecisionResponse,
     NoChange,
     ProposeAction,
+    ProposeObjectiveAction,
     Situation,
 )
 from autonomous_mixing.core.records.decision_exchange import (
@@ -66,6 +71,7 @@ from autonomous_mixing.core.records.decision_exchange import (
 )
 from autonomous_mixing.core.records.identifiers import (
     ActionId,
+    ConditionId,
     DecisionId,
     ObservationId,
     ProblemCandidateId,
@@ -75,7 +81,7 @@ from autonomous_mixing.core.records.identifiers import (
 from autonomous_mixing.core.records.invariants import require_instance
 from autonomous_mixing.core.records.results import PortFailure, PortFailureCode, PortResult, Success
 
-RESPONSE_SCHEMA = VersionRef("autonomous_mixing.decision_response", "2")
+RESPONSE_SCHEMA = VersionRef("autonomous_mixing.decision_response", "3")
 _TEXT = {"type": "string", "minLength": 1}
 _TEXTS = {"type": "array", "items": _TEXT}
 _REFERENCE_RULE = "Each item is exactly one alias copied unchanged from the packet, with no label, value or commentary."
@@ -85,6 +91,10 @@ _CANDIDATES = (
     f"alternatives. {_REFERENCE_RULE}"
 )
 _TRACK = "The alias (trk-...) of one track with an advertised set_track_gain control, copied unchanged."
+_OBJECTIVE = (
+    "The condition alias (cond-...) of exactly one eligible approved objective, copied unchanged; a single string, "
+    "never a list. An objective-driven engineering action, not a diagnosed problem or a masking correction."
+)
 
 
 def _references(aliases: tuple[str, ...] | None, description: str, *, nonempty: bool = False) -> dict:
@@ -146,7 +156,59 @@ def _proposal_variant(evidence, candidates, tracks) -> dict:
     }
 
 
-def _schema_document(evidence, candidates, tracks, *, proposal: bool) -> dict:
+def _objective_variant(evidence, objectives, tracks) -> dict:
+    track = {"type": "string", "description": _TRACK}
+    addressed = {"type": "string", "description": _OBJECTIVE}
+    if tracks is not None:
+        track["enum"] = list(tracks)
+    if objectives is not None:
+        addressed["enum"] = list(objectives)
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": [
+            "type",
+            "action",
+            "addressed_objective",
+            "evidence_refs",
+            "expected_effect",
+            "rationale",
+            "justification",
+        ],  # fmt: skip
+        "properties": {
+            "type": {"const": "propose_objective_action"},
+            "action": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["operation", "track", "gain_db"],
+                "properties": {
+                    "operation": {"const": "set_track_gain"},
+                    "track": track,
+                    "gain_db": {"type": "number", "description": "Absolute application gain in dB."},
+                },
+            },
+            "addressed_objective": addressed,
+            "evidence_refs": _references(evidence, _EVIDENCE, nonempty=True),
+            "expected_effect": _TEXT,
+            "rationale": _TEXT,
+            "justification": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["reasoning", "uncertainty", "assumptions", "limitations"],
+                "properties": {
+                    "reasoning": _TEXT,
+                    "uncertainty": _TEXT,
+                    "assumptions": _TEXTS,
+                    "limitations": _TEXTS,
+                },  # fmt: skip
+            },
+        },
+    }
+
+
+def _schema_document(evidence, candidates, tracks, *, proposal: bool, objective=None) -> dict:
+    """``objective`` is ``(eligible objective aliases, their tracks)``, ``"family"`` for the unrestricted family
+    schema, or None when an objective-driven proposal is unavailable."""
     omit_evidence = evidence == ()  # no current observation: evidence_refs is not part of this call's shape
     evidence = None if omit_evidence else evidence
     no_change = {
@@ -172,7 +234,12 @@ def _schema_document(evidence, candidates, tracks, *, proposal: bool) -> dict:
             "requested_context": _TEXTS,
         },  # fmt: skip
     }
-    variants = [*([_proposal_variant(evidence, candidates, tracks)] if proposal else []), no_change, abstain]
+    variants = [*([_proposal_variant(evidence, candidates, tracks)] if proposal else [])]
+    if objective == "family":
+        variants.append(_objective_variant(evidence, None, None))
+    elif objective is not None:
+        variants.append(_objective_variant(evidence, *objective))
+    variants += [no_change, abstain]
     if omit_evidence:
         for variant in variants:
             del variant["properties"]["evidence_refs"]
@@ -180,7 +247,7 @@ def _schema_document(evidence, candidates, tracks, *, proposal: bool) -> dict:
     return {"$id": f"{RESPONSE_SCHEMA.name}@{RESPONSE_SCHEMA.version}", "oneOf": variants}
 
 
-_SCHEMA_DOCUMENT = _schema_document(None, None, None, proposal=True)
+_SCHEMA_DOCUMENT = _schema_document(None, None, None, proposal=True, objective="family")
 RESPONSE_JSON_SCHEMA = canonical_json(_SCHEMA_DOCUMENT)
 
 
@@ -200,10 +267,25 @@ def response_schema_for(packet: DecisionPacket) -> dict:
     proposal = document["decision_options"]["propose_action"]["available"]
     if proposal is not bool(candidates and tracks):
         raise ValueError("the packet's propose_action availability contradicts its candidates and gain controls")
-    return _schema_document(evidence, candidates, tracks, proposal=proposal)
+    option = document["decision_options"]["propose_objective_action"]
+    eligible = tuple(option["eligible_objectives"])
+    if option["available"] is not bool(eligible) or (eligible and not evidence):
+        raise ValueError("the packet's propose_objective_action availability contradicts its eligible objectives")
+    entries = {o["objective"]: o for o in document["approved_objectives"]}
+    objective = (eligible, tuple(sorted({entries[e]["track"] for e in eligible}))) if eligible else None
+    return _schema_document(evidence, candidates, tracks, proposal=proposal, objective=objective)
 
 
 _KEYS = {
+    "propose_objective_action": {
+        "type",
+        "action",
+        "addressed_objective",
+        "evidence_refs",
+        "expected_effect",
+        "rationale",
+        "justification",
+    },  # fmt: skip
     "propose_action": {
         "type",
         "action",
@@ -329,9 +411,10 @@ class _References:
         return tuple(self.one(a, kind, f"{field} item") for a in aliases)
 
 
-def _require_binding(packet: DecisionPacket, situation: Situation) -> None:
-    """The packet must be exactly the projection of ``situation``: payload contents, binding and withheld text."""
-    payload, binding = project_decision_input(situation)
+def _require_binding(packet: DecisionPacket, situation: Situation, objectives=()) -> None:
+    """The packet must be exactly the projection of ``situation`` and its objective evidence: payload contents, binding
+    and withheld text."""
+    payload, binding = project_decision_input(situation, objectives)
     if packet.binding != binding:
         raise ValueError("the packet binding does not match this decision input (call, state, context, controller, "
                          "alias map or withheld text)")  # fmt: skip
@@ -360,8 +443,12 @@ def parse_decision_response(
     situation: Situation,
     identities: IdentitySource,
     limits: ResponseLimits,
+    objectives=(),
 ) -> PortResult[DecisionResponse]:
-    """Parse one recorded public response of ``request`` for ``situation`` into a validated ``DecisionResponse``."""
+    """Parse one recorded public response of ``request`` for ``situation`` into a validated ``DecisionResponse``.
+
+    ``objectives`` is the call's objective evidence (ADR-046); its approvals are what an objective-driven proposal may
+    name. Without it, such a proposal is invalid."""
     require_instance(public_response, RecordedDecisionResponse, "public_response")
     require_instance(request, DecisionExchangeRequest, "request")
     packet = request.packet
@@ -374,7 +461,8 @@ def parse_decision_response(
         raise ValueError(f"the request was recorded under response schema {request.response_schema.name}@"
                          f"{request.response_schema.version}; this parser implements {RESPONSE_SCHEMA.name}@"
                          f"{RESPONSE_SCHEMA.version} and never reinterprets or revalidates another version")  # fmt: skip
-    _require_binding(packet, situation)
+    objectives = tuple(objectives)
+    _require_binding(packet, situation, objectives)
     envelope = public_response.envelope
     if envelope is ResponseEnvelope.REFUSED:
         return PortFailure(PortFailureCode.UNAVAILABLE, "the provider refused the request; this is not a model "
@@ -392,7 +480,7 @@ def parse_decision_response(
         parts = _interpret(document, _References(packet.binding))
     except _Invalid as error:
         return _invalid(str(error))
-    return _construct(parts, situation, identities)
+    return _construct(parts, situation, identities, tuple(e.approval for e in objectives))
 
 
 def _interpret(document: dict, refs: _References) -> dict:
@@ -421,13 +509,19 @@ def _interpret(document: dict, refs: _References) -> dict:
         action = document["action"]
         if not isinstance(action, dict):
             raise _Invalid("shape", "action must be one object")
+        if kind == "propose_objective_action":
+            addressed = document["addressed_objective"]
+            if not isinstance(addressed, str):
+                raise _Invalid("shape", "addressed_objective must be one alias string, not a list")
+            parts["objective"] = refs.one(addressed, AliasKind.CONDITION, "addressed_objective")
         _exact_keys(action, {"operation", "track", "gain_db"}, "action")
         if not isinstance(action["operation"], str) or action["operation"] != "set_track_gain":
             raise _Invalid("value", f"unsupported operation {action['operation']!r}")
         parts["track"] = refs.one(action["track"], AliasKind.TRACK, "action.track")
         parts["gain_db"] = _number(action["gain_db"], "action.gain_db")
-        parts["candidates"] = refs.many(document["addressed_problem_candidates"], AliasKind.CANDIDATE,
-                                        "addressed_problem_candidates")  # fmt: skip
+        if kind == "propose_action":
+            parts["candidates"] = refs.many(document["addressed_problem_candidates"], AliasKind.CANDIDATE,
+                                            "addressed_problem_candidates")  # fmt: skip
         parts["expected_effect"] = _text(document["expected_effect"], "expected_effect")
         justification = document["justification"]
         if not isinstance(justification, dict):
@@ -449,10 +543,13 @@ def _token(identities: IdentitySource) -> str:
     return token
 
 
-def _construct(parts: dict, situation: Situation, identities: IdentitySource) -> PortResult[DecisionResponse]:
+def _construct(
+    parts: dict, situation: Situation, identities: IdentitySource, approvals=()
+) -> PortResult[DecisionResponse]:
     state, context = situation.state, situation.context
     decision_id = DecisionId(_token(identities))  # identity-source errors are wiring errors and propagate
-    action_id = ActionId(_token(identities)) if parts["type"] == "propose_action" else None
+    proposing = parts["type"] in ("propose_action", "propose_objective_action")
+    action_id = ActionId(_token(identities)) if proposing else None
     try:
         if parts["type"] == "no_change":
             outcome = NoChange(parts["explanation"])
@@ -461,14 +558,18 @@ def _construct(parts: dict, situation: Situation, identities: IdentitySource) ->
         else:
             action = Action(action_id, state.project_id, state.revision,
                             SetTrackGain(TrackId(parts["track"]), parts["gain_db"]))  # fmt: skip
-            outcome = ProposeAction(action, parts["expected_effect"],
-                                    tuple(ProblemCandidateId(c) for c in parts["candidates"]),
-                                    ActionJustification(*parts["justification"]))  # fmt: skip
+            justification = ActionJustification(*parts["justification"])
+            if parts["type"] == "propose_objective_action":
+                outcome = ProposeObjectiveAction(action, parts["expected_effect"], ConditionId(parts["objective"]),
+                                                 justification)  # fmt: skip
+            else:
+                outcome = ProposeAction(action, parts["expected_effect"],
+                                        tuple(ProblemCandidateId(c) for c in parts["candidates"]), justification)  # fmt: skip
         decision = Decision(decision_id, state.project_id, state.revision, context.context_id, context.version,
                             tuple(ObservationId(o) for o in parts["evidence"]), parts["rationale"],
                             situation.controller, outcome)  # fmt: skip
         response = DecisionResponse(decision)
-        validate_decision_response(situation, response)
+        validate_decision_response(situation, response, approvals)  # strict: only the run's approvals count
     except ValueError as error:
         return _invalid(f"[contract]: {error}")
     return Success(response)

@@ -6,16 +6,26 @@ reasons, proposed candidates) are read from it, never copied. A route is not per
 """
 
 from dataclasses import dataclass
+from enum import Enum
 
-from autonomous_mixing.core.records.decision import Abstain, AbstentionReason, Decision, NoChange, ProposeAction
+from autonomous_mixing.core.records.decision import (
+    ACTION_PROPOSALS,
+    Abstain,
+    AbstentionReason,
+    Decision,
+    NoChange,
+    ProposeAction,
+    ProposeObjectiveAction,
+)
 from autonomous_mixing.core.records.identifiers import ProblemCandidateId
 from autonomous_mixing.core.records.invariants import require_instance, require_text, require_tuple_of
 
 
-def _require_outcome(decision: Decision, kind: type, field: str) -> None:
+def _require_outcome(decision: Decision, kind: type | tuple[type, ...], field: str) -> None:
     require_instance(decision, Decision, field)
     if not isinstance(decision.outcome, kind):
-        raise ValueError(f"{field} must have a {kind.__name__} outcome, got {type(decision.outcome).__name__}")
+        names = " or ".join(k.__name__ for k in (kind if isinstance(kind, tuple) else (kind,)))
+        raise ValueError(f"{field} must have a {names} outcome, got {type(decision.outcome).__name__}")
 
 
 @dataclass(frozen=True)
@@ -98,7 +108,41 @@ class ReadyForAdmission:
     decision: Decision
 
     def __post_init__(self) -> None:
-        _require_outcome(self.decision, ProposeAction, "ReadyForAdmission.decision")
+        _require_outcome(self.decision, ACTION_PROPOSALS, "ReadyForAdmission.decision")
 
 
-DecisionGateResult = InvalidResponse | KeepState | RequestContext | DeclineAction | EvidenceBlocked | ReadyForAdmission
+class ObjectiveGateCode(Enum):
+    """Why an objective-driven proposal is not established (ADR-046); each is recorded, never executed."""
+
+    STALE_ASSESSMENT = "objective_assessment_stale"
+    UNASSESSED = "objective_unassessed"
+    NOT_UNMET = "objective_not_unmet"
+    EVIDENCE_UNCITED = "objective_evidence_uncited"
+    TRACK_MISMATCH = "objective_track_mismatch"
+    DIRECTION_MISMATCH = "objective_direction_mismatch"
+
+
+@dataclass(frozen=True)
+class ObjectiveNotEstablished:
+    """A valid objective-driven proposal whose approved objective is not established as unmet for this state, or
+    whose action does not address it (track or limited direction check)."""
+
+    decision: Decision
+    code: ObjectiveGateCode
+    explanation: str
+
+    def __post_init__(self) -> None:
+        _require_outcome(self.decision, ProposeObjectiveAction, "ObjectiveNotEstablished.decision")
+        require_instance(self.code, ObjectiveGateCode, "ObjectiveNotEstablished.code")
+        require_text(self.explanation, "ObjectiveNotEstablished.explanation")
+
+
+DecisionGateResult = (
+    InvalidResponse
+    | KeepState
+    | RequestContext
+    | DeclineAction
+    | EvidenceBlocked
+    | ObjectiveNotEstablished
+    | ReadyForAdmission
+)

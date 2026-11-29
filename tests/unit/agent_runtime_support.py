@@ -98,6 +98,25 @@ class ProviderTransport:
             return received("refused", stop="refusal")
         if self.mode == "timeout":
             return TransportResult(None, None, None, "unit-test", "connection_failed", True)
+        objective = packet["decision_options"].get("propose_objective_action", {})
+        if self.mode == "objective" and objective.get("available"):
+            index = len(self.calls) - 1
+            if index >= len(self.gains):
+                return received(ABSTAIN)
+            (entry,) = [
+                o for o in packet["approved_objectives"] if o["objective"] == objective["eligible_objectives"][0]
+            ]
+            reply = {
+                "type": "propose_objective_action",
+                "action": {"operation": "set_track_gain", "track": entry["track"], "gain_db": self.gains[index]},
+                "addressed_objective": entry["objective"],
+                "evidence_refs": entry["evidence_refs"],
+                "expected_effect": "numerical fixture level reduction toward the approved objective",
+                "rationale": "labelled transport response",
+                "justification": {"reasoning": "numerical test", "uncertainty": "uncalibrated", "assumptions": [],
+                                  "limitations": []},
+            }  # fmt: skip
+            return received(json.dumps(reply))
         candidates = packet["diagnosis"]["problem_candidates"]
         if not candidates:
             return received(ABSTAIN)
@@ -127,7 +146,8 @@ class ProviderTransport:
 
 
 class Setup:
-    def __init__(self, root: Path, *, silent=False, gains=(0.0,), frames=N, region=REGION, target_counts=2048):
+    def __init__(self, root: Path, *, silent=False, gains=(0.0,), frames=N, region=REGION, target_counts=2048,
+                 approvals=()):  # fmt: skip
         self.root = root
         self.config = load_config(write_config(root))
         self.n = frames
@@ -174,6 +194,9 @@ class Setup:
             self.preparation, max_file_bytes=self.config.max_file_bytes, max_decoded_bytes=self.config.max_decoded_bytes
         )
         self.provider = ProviderTransport(gains)
+        self.approvals = tuple(approvals)  # ADR-046: producer-approved objectives passed to create only
+        if self.approvals:
+            self.provider.mode = "objective"
         self.world = None
         self.clock = Clock(step=0.001)
         self.identities = UuidIdentitySource()
@@ -266,6 +289,7 @@ class Setup:
             identities=self.identities,
             provider_transport_factory=lambda config, key: self.provider,
             fl_transport_factory=self.fl_factory,
+            **({"objective_approvals": self.approvals} if self.approvals else {}),
         )
 
     @property
@@ -293,3 +317,16 @@ class Setup:
             UTC,
             "test files exported as declared",
         )
+
+
+def harness_approval(**overrides):
+    """A labelled producer approval of the fixture's single-stem t1 peak target (declared before any test clock)."""
+    from autonomous_mixing.core.records.context import AssertionSource
+    from autonomous_mixing.core.records.objectives import ApprovedObjective, ObjectiveDirection
+
+    fields = dict(condition_id=ConditionId("target"), track_id=T1, direction=ObjectiveDirection.LOWER,
+                  metric=SAMPLE_PEAK_DBFS, scope=AnalysisScope((T1,), SPAN), operator=ComparisonOperator.LE,
+                  threshold=MeasuredScalar(-12.8, "dBFS"), statement="Approved engineering peak objective for t1.",
+                  declared_by=AssertionSource("producer", datetime(2026, 1, 1, tzinfo=timezone.utc)))  # fmt: skip
+    fields.update(overrides)
+    return ApprovedObjective(**fields)

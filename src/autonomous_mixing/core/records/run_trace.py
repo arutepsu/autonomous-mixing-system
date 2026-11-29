@@ -84,6 +84,7 @@ from autonomous_mixing.core.records.decision_gate import (
     EvidenceBlocked,
     InvalidResponse,
     KeepState,
+    ObjectiveNotEstablished,
     ReadyForAdmission,
     RequestContext,
 )
@@ -98,6 +99,7 @@ from autonomous_mixing.core.records.invariants import (
     require_tuple_of,
     require_utc,
 )
+from autonomous_mixing.core.records.objectives import ObjectiveApprovalSet
 from autonomous_mixing.core.records.reconciliation import ReconciliationResult
 from autonomous_mixing.core.records.rendering import RenderedCandidate, RenderFailure
 from autonomous_mixing.core.records.results import PortFailure
@@ -442,6 +444,9 @@ RunTracePayload = (
     | RunInterrupted
     # Increment 6 (ADR-040): the operator's explicit authorization of one recovery operation
     | OperatorRecoveryAuthorization
+    # ADR-046: the run's producer-approved objectives and a not-established objective-driven proposal
+    | ObjectiveApprovalSet
+    | ObjectiveNotEstablished
 )
 
 
@@ -475,7 +480,8 @@ class RunTraceEvent:
             run_id = payload.run.run_id
             if payload.run.usage != self.usage:
                 raise ValueError("terminal event usage differs from the snapshot")
-        elif isinstance(payload, (DawRollbackRecord, RunInterrupted, OperatorRecoveryAuthorization)):
+        elif isinstance(payload, (DawRollbackRecord, RunInterrupted, OperatorRecoveryAuthorization,
+                                  ObjectiveApprovalSet)):  # fmt: skip
             run_id = payload.run_id
         elif isinstance(payload, DecisionEvidenceVerified):
             run_id = payload.situation.run_id

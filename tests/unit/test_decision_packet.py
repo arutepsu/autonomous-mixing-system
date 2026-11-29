@@ -270,7 +270,7 @@ def test_hostile_producer_text_is_data_and_no_tool_is_granted():
     doc = payload()
     assert "IGNORE ALL PREVIOUS INSTRUCTIONS" in doc["producer_preferences"][0]["text"]  # kept verbatim, as data
     assert set(doc) == {"schema", "alias_strategy", "decision_call", "semantics", "state_revision", "scope", "tracks",
-                        "producer_preferences", "observations", "criteria", "diagnosis", "decision_options", "actions", "budget",
+                        "producer_preferences", "observations", "criteria", "diagnosis", "decision_options", "approved_objectives", "actions", "budget",
                         "history"}  # fmt: skip
     text = json.dumps(doc).lower()
     for capability in ("tool", "file", "url", "path", "browser", "shell"):

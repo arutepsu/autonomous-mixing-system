@@ -218,11 +218,14 @@ def ht01_shaped():
 def test_an_empty_diagnosis_makes_proposals_unavailable_but_keeps_the_capability_visible():
     s = ht01_shaped()
     doc = json.loads(packet_of(s).payload)
-    assert doc["schema"] == [PACKET_SCHEMA.name, "2"] and set(doc["diagnosis"]) == {"coverage", "problem_candidates"}
+    assert doc["schema"] == [PACKET_SCHEMA.name, PACKET_SCHEMA.version] and set(doc["diagnosis"]) == {
+        "coverage",
+        "problem_candidates",
+    }
     assert doc["diagnosis"]["problem_candidates"] == [] and doc["actions"]["set_track_gain"]  # capability stays listed
     assert doc["criteria"]["targets"]  # criteria are still sent, as verification criteria
     options = doc["decision_options"]
-    assert options["proposal_basis"] == PROPOSAL_BASIS == "supplied_problem_candidate"
+    assert options["proposal_bases"] == [PROPOSAL_BASIS] and PROPOSAL_BASIS == "supplied_problem_candidate"  # v3: list
     assert options["propose_action"] == {"available": False, "unavailable_because": ["no_problem_candidates"],
                                          "execution_limits": []}  # fmt: skip
     assert options["no_change"] == {"available": True} and options["abstain"]["available"] is True
@@ -324,7 +327,11 @@ def test_call_schema_enumerates_exactly_the_packet_aliases_and_is_deterministic(
     first = build_claude_request(s, config=config(), exchange_id="ex-1", requested_at=UTC)
     again = build_claude_request(s, config=config(), exchange_id="ex-1", requested_at=UTC)
     assert first == again and (first.prompt, first.response_schema) == (PROMPT, RESPONSE_SCHEMA)
-    assert (PROMPT.version, RESPONSE_SCHEMA.version, PACKET_SCHEMA.version) == ("2", "2", "2")
+    assert (PROMPT.version, RESPONSE_SCHEMA.version, PACKET_SCHEMA.version) == (
+        "3",
+        "3",
+        "3",
+    )  # v3 (ADR-046) supersedes v2; v1 and v2 records stay refused
 
 
 def test_abstention_meanings_cover_exactly_the_core_reasons():

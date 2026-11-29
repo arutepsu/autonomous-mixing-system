@@ -36,6 +36,7 @@ from autonomous_mixing.core.records.decision import (
     DecisionResponse,
     NoChange,
     ProposeAction,
+    ProposeObjectiveAction,
     Situation,
 )
 from autonomous_mixing.core.records.diagnosis import (
@@ -402,7 +403,8 @@ def test_other_abstention_reasons_still_allow_empty_or_nonempty_requests(reason)
 
 def test_decision_outcome_union_adds_no_change():
     hint = typing.get_type_hints(Decision)["outcome"]
-    assert typing.get_args(hint) == (ProposeAction, NoChange, Abstain)
+    # ADR-046 (2026-11-26) adds ProposeObjectiveAction, an objective-driven engineering proposal
+    assert typing.get_args(hint) == (ProposeAction, ProposeObjectiveAction, NoChange, Abstain)
 
 
 @pytest.mark.parametrize("evidence", [(), ("o-mix",)])

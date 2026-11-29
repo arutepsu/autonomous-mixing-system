@@ -551,7 +551,7 @@ def start(config: DawToolConfig, run: DawRunConfig, run_id: str, accept: DawFade
             provider_config=run.provider, api_key=api_key, max_evidence_bytes=run.max_evidence_bytes,
             max_audit_record_bytes=run.max_audit_record_bytes, known_alignments=run.known_alignments, clock=clock,
             identities=identities, provider_transport_factory=provider_transport_factory,
-            fl_transport_factory=fl_transport_factory,
+            fl_transport_factory=fl_transport_factory, objective_approvals=run.objective_approvals,
         )  # fmt: skip
     except (ConfigError, RuntimeRefusal):
         raise
@@ -674,6 +674,21 @@ def _instructions(suspended: RunSuspended, *, run_id: str, tool_path: str) -> li
     return lines
 
 
+_OBJECTIVE_LABEL = (
+    "  objective-driven engineering action toward a producer-approved measured objective: not a masking "
+    "correction, not a diagnosed-problem correction and not evidence of perceptual improvement"
+)
+
+
+def _objective_driven(result) -> bool:
+    """ADR-046: whether the recorded trace routed an objective-driven proposal (admitted or not established)."""
+    from autonomous_mixing.core.records.decision import ProposeObjectiveAction
+    from autonomous_mixing.core.records.decision_gate import ObjectiveNotEstablished, ReadyForAdmission
+
+    return any(isinstance(e.payload, (ReadyForAdmission, ObjectiveNotEstablished))
+               and isinstance(e.payload.decision.outcome, ProposeObjectiveAction) for e in result.trace.events)  # fmt: skip
+
+
 def describe_outcome(result: RunReport | RunSuspended, *, run_id: str, tool_path: str) -> str:
     """The first-line keyword, the recorded-state block read from the records and, for a suspension, the manual
     export instructions from the saved checkpoint. The keyword names the termination only, never the run's history."""
@@ -685,6 +700,8 @@ def describe_outcome(result: RunReport | RunSuspended, *, run_id: str, tool_path
                  f"  acceptances: {len(result.trace.acceptances)}",
                  f"  authoritative: {_authority(payload.accepted)}",
                  f"  awaiting export of the write by command {payload.write.command_id}"]  # fmt: skip
+        if _objective_driven(result):
+            lines.append(_OBJECTIVE_LABEL)
         return "\n".join(lines + _instructions(result, run_id=run_id, tool_path=tool_path))
     run = result.final_run
     lines = [f"{_keyword(result)} (run {run_id})"]
@@ -692,6 +709,8 @@ def describe_outcome(result: RunReport | RunSuspended, *, run_id: str, tool_path
         lines.append(f"  {run.termination_explanation}")
     if run.termination_reason is TerminationReason.CANDIDATE_CRITERIA_MET:
         lines.append("  engineering criteria only, not a quality judgement")
+    if _objective_driven(result):
+        lines.append(_OBJECTIVE_LABEL)
     lines += ["recorded state:", f"  {_usage_line(run.usage, limits)}",
               f"  acceptances: {len(result.trace.acceptances)}",
               f"  authoritative: {_authority(result.authoritative)}",

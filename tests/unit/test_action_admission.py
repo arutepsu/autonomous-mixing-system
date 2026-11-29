@@ -432,7 +432,7 @@ def test_programming_errors_are_not_converted_into_rejections(monkeypatch):
     def broken(request, response):
         raise TypeError("programming error")
 
-    monkeypatch.setattr(admission, "validate_decision_response", broken)
+    monkeypatch.setattr(admission, "validate_gated_decision_response", broken)  # ADR-046: the post-gate re-check
     with pytest.raises(TypeError):
         _admit()
 

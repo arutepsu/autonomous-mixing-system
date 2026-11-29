@@ -47,9 +47,21 @@ def test_port_protocols_and_outcome_unions_keep_their_shape():
     assert typing.get_args(RenderOutcome) == (RenderedCandidate, RenderFailure)
     assert typing.get_args(PreflightResult) == (MetadataReady, PreflightRejected)
     # Deliberate extension, increment 2E (2026-11-05): NoChange joins the decision outcome union.
-    from autonomous_mixing.core.records.decision import Abstain, Decision, NoChange, ProposeAction
+    # Deliberate extension, ADR-046 (2026-11-26): ProposeObjectiveAction, an objective-driven engineering proposal.
+    from autonomous_mixing.core.records.decision import (
+        Abstain,
+        Decision,
+        NoChange,
+        ProposeAction,
+        ProposeObjectiveAction,
+    )
 
-    assert typing.get_args(typing.get_type_hints(Decision)["outcome"]) == (ProposeAction, NoChange, Abstain)
+    assert typing.get_args(typing.get_type_hints(Decision)["outcome"]) == (
+        ProposeAction,
+        ProposeObjectiveAction,
+        NoChange,
+        Abstain,
+    )
 
 
 def _params(obj) -> list[tuple]:
@@ -92,6 +104,7 @@ def test_task1_constructor_function_and_protocol_signatures_match_the_baseline()
     from autonomous_mixing.core.records.feedback import DecisionHistory
     from autonomous_mixing.core.records.identifiers import ProblemCandidateId, RunId
     from autonomous_mixing.core.records.integrity import ArtifactRootBinding
+    from autonomous_mixing.core.records.objectives import ApprovedObjective, ObjectiveEvidence
     from autonomous_mixing.core.records.observation import AnalysisScope, AnalysisSpec, Observation
     from autonomous_mixing.core.records.project import ProjectState
     from autonomous_mixing.core.records.results import PortFailure, PortFailureCode, PortResult
@@ -144,9 +157,19 @@ def test_task1_constructor_function_and_protocol_signatures_match_the_baseline()
         ),
         NoChange: _fields(("explanation", str), returns=None),
         validate_analysis_response: _fields(("request", AnalysisRequest), ("response", AnalysisResponse), returns=None),
-        validate_decision_response: _fields(("request", Situation), ("response", DecisionResponse), returns=None),
+        # Deliberate extension, ADR-046 (2026-11-26): the run's approved objectives; the default approves nothing.
+        validate_decision_response: _fields(("request", Situation), ("response", DecisionResponse))[:-1]
+        + [
+            ("approvals", Parameter.POSITIONAL_OR_KEYWORD, (), tuple[ApprovedObjective, ...]),
+            ("return", None),
+        ],  # fmt: skip
         AudioAnalyzer.analyze: _method(("request", AnalysisRequest), returns=PortResult[AnalysisResponse]),
-        DecisionMaker.decide: _method(("request", Situation), returns=PortResult[DecisionResponse]),
+        # Deliberate extension, ADR-046 (2026-11-27): the call's objective evidence, empty for runs without approvals.
+        DecisionMaker.decide: _method(("request", Situation), returns=PortResult[DecisionResponse])[:-1]
+        + [
+            ("objectives", Parameter.POSITIONAL_OR_KEYWORD, (), tuple[ObjectiveEvidence, ...]),
+            ("return", PortResult[DecisionResponse]),
+        ],  # fmt: skip
     }
     # R5A deliberate extension: durable references are optional for existing non-provider callers.
     expected[AnalysisResponse][1:1] = [

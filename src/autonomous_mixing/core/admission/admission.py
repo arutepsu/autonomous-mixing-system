@@ -1,6 +1,6 @@
 """Explicit gain-action admission (ADR-018)."""
 
-from autonomous_mixing.core.ports.decision import validate_decision_response
+from autonomous_mixing.core.ports.decision import validate_gated_decision_response
 from autonomous_mixing.core.records.admission import (
     ActionAdmissionPolicy,
     ActionAdmissionRequest,
@@ -10,7 +10,7 @@ from autonomous_mixing.core.records.admission import (
     RejectedAction,
     TrackGainPermission,
 )
-from autonomous_mixing.core.records.decision import DecisionResponse, ProposeAction
+from autonomous_mixing.core.records.decision import ACTION_PROPOSALS, DecisionResponse
 from autonomous_mixing.core.records.identifiers import TrackId
 from autonomous_mixing.core.records.invariants import require_instance
 
@@ -25,8 +25,9 @@ def _gain_permission_for(policy: ActionAdmissionPolicy, track_id: TrackId) -> Tr
 def admit_action(request: ActionAdmissionRequest) -> AdmissionResult:
     """Admit or reject a decision's proposed action. Checks run in a fixed order; the first failure wins.
 
-    1. decision references and controller (via ``validate_decision_response``), 2. policy project,
-    3. a ProposeAction outcome, 4. producer protection, 5. an explicit gain permission, 6. inclusive bounds.
+    1. decision references and controller (via ``validate_gated_decision_response``: admission runs after the
+    mandatory gate, which assessed any objective approval), 2. policy project,
+    3. a proposal outcome (diagnosis- or objective-driven), 4. producer protection, 5. an explicit gain permission, 6. inclusive bounds.
     """
     require_instance(request, ActionAdmissionRequest, "request")
     decision, decision_request, policy = request.decision, request.decision_request, request.policy
@@ -35,7 +36,7 @@ def admit_action(request: ActionAdmissionRequest) -> AdmissionResult:
         return RejectedAction(decision.decision_id, code, explanation)
 
     try:
-        validate_decision_response(decision_request, DecisionResponse(decision))
+        validate_gated_decision_response(decision_request, DecisionResponse(decision))
     except ValueError as error:  # expected reference failures only; other exceptions propagate
         return reject(AdmissionRejectionCode.INVALID_REFERENCES, f"decision references are invalid: {error}")
 
@@ -47,7 +48,7 @@ def admit_action(request: ActionAdmissionRequest) -> AdmissionResult:
             f"not {snapshot_project}",
         )
 
-    if not isinstance(decision.outcome, ProposeAction):
+    if not isinstance(decision.outcome, ACTION_PROPOSALS):
         return reject(AdmissionRejectionCode.NOT_AN_ACTION, "the decision does not propose an action")
     action = decision.outcome.action
     operation = action.operation  # SetTrackGain is the only operation type (enforced by Action)

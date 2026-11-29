@@ -56,7 +56,7 @@ def persistent_host(directory: Path) -> FakeHost:
 
 
 def durable(directory: Path, *, decisions, fresh: bool, identity_start: int = 0, journal=None, budget=None,
-            host=None) -> Continuation:  # fmt: skip
+            host=None, **options) -> Continuation:  # fmt: skip
     """A harness over a durable run store at ``directory/run.sqlite``: created (``fresh``) or reopened."""
     path = Path(directory) / STORE
 
@@ -65,7 +65,8 @@ def durable(directory: Path, *, decisions, fresh: bool, identity_start: int = 0,
             path, run_id=request.run_id)  # fmt: skip
 
     h = Continuation(Path(directory), decisions=decisions, run_journal=factory, host=host or persistent_host(
-        directory), identity_start=identity_start, write_inputs=fresh, journal=journal, budget=budget)  # fmt: skip
+        directory), identity_start=identity_start, write_inputs=fresh, journal=journal, budget=budget,
+        **options)  # fmt: skip
     # Inspection IDs are journaled by the FL adapter; every process needs its own (a driver would use unique IDs).
     ids = itertools.count(1)
     prefix = f"inspect_{os.getpid()}_{identity_start}"

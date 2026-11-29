@@ -23,9 +23,7 @@ from autonomous_mixing.core.records.decision_exchange import (
 from autonomous_mixing.core.records.results import PortFailure, PortFailureCode, Success
 
 NO_CHANGE = '{"type":"no_change","rationale":"fixture","evidence_refs":[],"explanation":"no supported change"}'
-ABSTAIN = (
-    '{"type":"abstain","rationale":"fixture","evidence_refs":[],"reason":"insufficient_evidence","requested_context":[]}'
-)
+ABSTAIN = '{"type":"abstain","rationale":"fixture","evidence_refs":[],"reason":"insufficient_evidence","requested_context":[]}'
 
 
 def received(text=NO_CHANGE, *, stop="end_turn", content=None):
