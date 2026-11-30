@@ -55,6 +55,8 @@ One file per decision, named `NNNN-short-title.md`. Accepted ADRs are not edited
 | [047](0047-control-stems-in-daw-exports.md) | Control stems in DAW exports: re-exported unchanged-track checks | 2026-11-30 | Proposed; extends ADR-033/035 to 037 |
 | [048](0048-diagnosis-coverage-facts-in-the-decision-packet.md) | Diagnosis coverage facts in the decision packet (interface v4) | 2026-11-30 | Proposed; extends ADR-045/046 |
 
+| [049](0049-offline-experimental-interaction-hypotheses.md) | Offline experimental interaction hypotheses | 2026-11-30 | Proposed; opt-in offline prototype |
+
 ## Template
 
 ```markdown

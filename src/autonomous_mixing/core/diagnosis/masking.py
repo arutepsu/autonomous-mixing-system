@@ -23,6 +23,7 @@ from autonomous_mixing.core.records.masking_diagnosis import (
     EXPERIMENTAL_DIAGNOSIS_METRICS,
     ExperimentalMaskingDiagnosisJob,
     ExperimentalMaskingDiagnosisPolicy,
+    ExperimentalMaskingHypothesisPolicy,
     MaskingDiagnosisJob,
     MaskingDiagnosisPolicy,
 )
@@ -30,6 +31,7 @@ from autonomous_mixing.core.records.observation import Unavailable
 
 # The dist10 long-block call grid the analyzer reports run durations on (576 samples at 44,100 Hz).
 _HOP, _RATE = 576, 44100
+_HYPOTHESIS_NOTE = "not a fault diagnosis, not proven audible masking"
 
 
 def _matches_source(artifact, source) -> bool:
@@ -220,17 +222,31 @@ def _job_label(job: ExperimentalMaskingDiagnosisJob) -> str:
 def diagnose_experimental_masking(
     request: DiagnosisRequest, *, policy: ExperimentalMaskingDiagnosisPolicy, identities: IdentitySource
 ) -> DiagnosisReport:
-    """Apply the experimental fixed-support rule to each configured job; one MASKING coverage row per job.
+    """The unchanged default screened rule: sufficient valid support, fraction cutoff AND persistence.
 
-    Per job: INCOMPLETE (no candidate) when its evidence is missing, unavailable, wrongly bound, internally inconsistent
-    or below the plan's minimum frozen cells; otherwise ASSESSED, with one uncalibrated candidate iff
-    robust/frozen >= minimum_robust_fraction and run >= minimum_consecutive_calls * 576/44100 (both inclusive). The
-    analyzer has already counted robust cells with the strict deadband; it is not reapplied. ASSESSED means only that
-    this experimental rule ran. P2/P3 stay UNAVAILABLE. Out-of-scope jobs and invalid/duplicate identity tokens are
-    wiring errors.
+    All comparisons, incomplete outcomes and historical report wording retain their original meaning.
     """
-    require_instance(request, DiagnosisRequest, "request")
     require_instance(policy, ExperimentalMaskingDiagnosisPolicy, "policy")
+    return _diagnose_experimental(request, policy=policy, method=policy.method, provisional=False,
+                                  identities=identities)  # fmt: skip
+
+
+def diagnose_experimental_masking_hypotheses(
+    request: DiagnosisRequest, *, policy: ExperimentalMaskingHypothesisPolicy, identities: IdentitySource
+) -> DiagnosisReport:
+    """Opt-in offline prototype: sufficient valid support AND persistence can emit a provisional hypothesis.
+
+    The screened rule's fraction cutoff is informational, never a calibrated confidence or a new near-cutoff band.
+    This deliberately broad screen can emit on unchanged material. It makes no fault, action or improvement finding;
+    the decision maker may reject it. Invalid/incomplete evidence is refused exactly as by the screened rule.
+    """
+    require_instance(policy, ExperimentalMaskingHypothesisPolicy, "policy")
+    return _diagnose_experimental(request, policy=policy.source_policy, method=policy.method, provisional=True,
+                                  identities=identities)  # fmt: skip
+
+
+def _diagnose_experimental(request, *, policy, method, provisional: bool, identities) -> DiagnosisReport:
+    require_instance(request, DiagnosisRequest, "request")
     _require_jobs_within_request(request, policy.jobs)
     screen = policy.screening
     minimum_run = screen.minimum_consecutive_calls * _HOP / _RATE
@@ -243,7 +259,20 @@ def diagnose_experimental_masking(
         issued.add(value)
         return value
 
-    identity = (f"method={policy.method.name}@{policy.method.version}; prepared={policy.measurement_plan.prepared_digest}"
+    # The screened rule's wording is historical and pinned by tests; prototype rows must be readable on their own.
+    if provisional:
+        title = "P1 offline hypothesis prototype"
+        reported, unreported = "provisional hypothesis reported", "no provisional hypothesis under this prototype rule"
+        gap_note = f"no provisional hypothesis, not an all-clear; {_HYPOTHESIS_NOTE}."
+        note = f"the rule ran; {_HYPOTHESIS_NOTE}, not scientific validation and not an all-clear."
+        fraction_label = "screened-rule cutoff, informational only"
+    else:
+        title = "P1 experimental"
+        reported, unreported = "candidate reported", "no candidate under this experimental rule"
+        gap_note = "no candidate, not an all-clear."
+        note = "the rule ran, this is not scientific validation or an all-clear."
+        fraction_label = "minimum"
+    identity = (f"method={method.name}@{method.version}; prepared={policy.measurement_plan.prepared_digest}"
                 f"; screening policy={screen.digest}")  # fmt: skip
     coverage, candidates = [], []
     for job in policy.jobs:
@@ -256,21 +285,19 @@ def diagnose_experimental_masking(
         if isinstance(usable, str):
             gap = usable
             row = DiagnosisCoverage(DiagnosisCoverageId(token()), ProblemFamily.MASKING, scope,
-                                    DiagnosisCoverageStatus.INCOMPLETE, policy.method,
-                                    f"P1 experimental INCOMPLETE ({label}): {gap}; no candidate, not an all-clear.")  # fmt: skip
+                                    DiagnosisCoverageStatus.INCOMPLETE, method,
+                                    f"{title} INCOMPLETE ({label}): {gap}; {gap_note}")  # fmt: skip
             coverage.append(row)
             continue
         frozen, robust, steps, run = usable
         fraction = robust / frozen
-        hit = fraction >= screen.minimum_robust_fraction and run >= minimum_run
-        counts = (f"robust exceedance {robust}/{frozen} = {fraction!r} (minimum {screen.minimum_robust_fraction!r}); "
+        hit = run >= minimum_run and (provisional or fraction >= screen.minimum_robust_fraction)
+        counts = (f"robust exceedance {robust}/{frozen} = {fraction!r} ({fraction_label} {screen.minimum_robust_fraction!r}); "
                   f"longest same-band robust run {steps} calls = {run!r} s (minimum {screen.minimum_consecutive_calls} "
                   f"calls = {minimum_run!r} s)")  # fmt: skip
         row = DiagnosisCoverage(DiagnosisCoverageId(token()), ProblemFamily.MASKING, scope,
-                                DiagnosisCoverageStatus.ASSESSED, policy.method,
-                                f"P1 experimental ASSESSED ({label}): {counts}; "
-                                f"{'candidate reported' if hit else 'no candidate under this experimental rule'}; "
-                                "the rule ran, this is not scientific validation or an all-clear.")  # fmt: skip
+                                DiagnosisCoverageStatus.ASSESSED, method,
+                                f"{title} ASSESSED ({label}): {counts}; {reported if hit else unreported}; {note}")  # fmt: skip
         coverage.append(row)
         if hit:
             candidates.append(
@@ -282,8 +309,10 @@ def diagnose_experimental_masking(
                     ProblemFamily.MASKING,
                     scope,
                     tuple(o.observation_id for o in observations),
-                    policy.method,
-                    _evidence(counts, label),
+                    method,
+                    _hypothesis_evidence(counts, label, fraction >= screen.minimum_robust_fraction)
+                    if provisional
+                    else _evidence(counts, label),
                 )  # fmt: skip
             )
     for family, name in ((ProblemFamily.FREQUENCY_BUILDUP, "P2 frequency buildup"),
@@ -312,6 +341,36 @@ def _evidence(counts: str, label: str) -> DiagnosticEvidence:
             "energy screens use a theoretical PCM_16 rounding noise reference, not measured noise",
             "duration counts overlapping dist10 analysis windows on the 576/44100 s call grid, not listening time",
             "no automatic correction implication: no gain change or improvement is specified",
+        ),
+        missing_information=(),
+    )
+
+
+def _hypothesis_evidence(counts: str, label: str, cutoff_met: bool) -> DiagnosticEvidence:
+    return DiagnosticEvidence(
+        strength=(
+            f"provisional model-interaction hypothesis: {counts}; "
+            f"screened_rule_fraction_cutoff_met={str(cutoff_met).lower()}; not a fault diagnosis"
+        ),
+        uncertainty=(
+            "uncalibrated exploratory evidence; no confidence probability or severity; the decision maker "
+            "may reject the hypothesis, keep the state or abstain"
+        ),
+        representation=UncertaintyRepresentation.UNCALIBRATED,
+        # False establishes only the explicit support/persistence predicates of this provisional method.
+        # It does not establish scientific sufficiency or permission to act.
+        insufficient_evidence=False,
+        limitations=(
+            f"identities: {label}",
+            "uncalibrated support and persistence settings; the screened fraction cutoff is informational only",
+            "no perceptual validation: a model-threshold exceedance, not proven audible masking",
+            "not evidence that a track's level is wrong; balanced material may also receive this hypothesis",
+            "band 0 is not assessed; spreading can still influence thresholds in tested bands",
+            "declared alignment is not physical sample alignment authentication",
+            "energy screens use a theoretical PCM_16 rounding noise reference, not measured noise",
+            "overlapping analysis windows are not independent listening observations",
+            "no automatic correction implication, track attribution, gain direction or perceptual improvement",
+            "offline prototype only; production provider/CLI integration requires separate review",
         ),
         missing_information=(),
     )

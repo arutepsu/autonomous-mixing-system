@@ -255,6 +255,10 @@ INVENTORY = {
         "experimental_diagnosis_method",
         "ExperimentalMaskingDiagnosisJob",
         "ExperimentalMaskingDiagnosisPolicy",
+        "EXPERIMENTAL_HYPOTHESIS_METHOD_NAME",
+        "EXPERIMENTAL_HYPOTHESIS_METHOD_VERSION",
+        "experimental_hypothesis_method",
+        "ExperimentalMaskingHypothesisPolicy",
     ),
     "daw_binding": ("DawFaderReading", "DawTrackBinding"),  # moved from daw (ADR-035)
     "daw": ("DawTrackState", "DawGainResolution"),

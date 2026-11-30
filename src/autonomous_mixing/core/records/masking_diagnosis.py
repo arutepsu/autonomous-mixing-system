@@ -182,3 +182,37 @@ class ExperimentalMaskingDiagnosisPolicy:
     def screening(self) -> ExperimentalMaskingPolicy:
         """The plan's screening values (the only source of thresholds for this rule)."""
         return self.measurement_plan.prepared.experimental_policy
+
+
+EXPERIMENTAL_HYPOTHESIS_METHOD_NAME = "p1.experimental.interaction_hypothesis"
+EXPERIMENTAL_HYPOTHESIS_METHOD_VERSION = "1"
+
+
+def experimental_hypothesis_method(source_policy: ExperimentalMaskingDiagnosisPolicy) -> VersionRef:
+    """Distinct offline prototype identity, bound to the complete original screening policy and prepared plan."""
+    require_instance(source_policy, ExperimentalMaskingDiagnosisPolicy, "hypothesis source policy")
+    return bound_specification(EXPERIMENTAL_HYPOTHESIS_METHOD_NAME, EXPERIMENTAL_HYPOTHESIS_METHOD_VERSION,
+                               source_policy.measurement_plan.prepared_digest)  # fmt: skip
+
+
+@dataclass(frozen=True)
+class ExperimentalMaskingHypothesisPolicy:
+    """Explicit offline-only opt-in to persistence-based provisional interaction hypotheses.
+
+    Reuses the original evidence bindings, support minimum and persistence minimum without copying thresholds.
+    The original fraction cutoff is reported, not an emission gate. This can report hypotheses on balanced
+    material: it neither diagnoses a wrong level nor specifies an action. Production provider bindings intentionally
+    do not accept this record. Historical policy records and the default screened rule are unchanged.
+
+    ``method`` is stored, not derived, and must be ``experimental_hypothesis_method(source_policy)``: a stored policy
+    names its own rule version and is refused, never reinterpreted, by another one.
+    """
+
+    method: VersionRef
+    source_policy: ExperimentalMaskingDiagnosisPolicy
+
+    def __post_init__(self) -> None:
+        require_instance(self.method, VersionRef, "ExperimentalMaskingHypothesisPolicy.method")
+        require_instance(self.source_policy, ExperimentalMaskingDiagnosisPolicy, "hypothesis source policy")
+        if self.method != experimental_hypothesis_method(self.source_policy):
+            raise ValueError("hypothesis method must be bound to exactly this source policy's prepared plan")

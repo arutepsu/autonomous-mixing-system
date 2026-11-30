@@ -15,6 +15,7 @@ from autonomous_mixing.core.records.diagnosis import DiagnosisCoverage, Diagnosi
 from autonomous_mixing.core.records.identifiers import DiagnosisCoverageId
 from autonomous_mixing.core.records.masking_diagnosis import (
     EXPERIMENTAL_DIAGNOSIS_METHOD_NAME,
+    EXPERIMENTAL_HYPOTHESIS_METHOD_NAME,
     ExperimentalMaskingDiagnosisJob,
     ExperimentalMaskingDiagnosisPolicy,
 )
@@ -73,6 +74,10 @@ def matched_jobs(
     report: DiagnosisReport, context: MaskingCoverageContext | None
 ) -> dict[DiagnosisCoverageId, ExperimentalMaskingDiagnosisJob]:
     """The policy job of every row of the experimental rule; ``ValueError`` unless rows and jobs match one to one."""
+    if any(
+        row.method is not None and row.method.name == EXPERIMENTAL_HYPOTHESIS_METHOD_NAME for row in report.coverage
+    ):
+        raise ValueError("the offline hypothesis prototype is not enabled in provider packets")
     if context is None:
         if any(_is_rule(row) for row in report.coverage):
             raise ValueError("masking coverage needs the run's frozen diagnosis policy; none is configured")
