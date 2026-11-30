@@ -27,11 +27,19 @@ from autonomous_mixing.core.loop.operator_recovery import orphan_facts, orphan_v
 from autonomous_mixing.core.loop.restart import classify_run, restart_facts
 from autonomous_mixing.core.ports.daw import validate_daw_inspection
 from autonomous_mixing.core.ports.daw_recovery import validate_daw_control_state, validate_daw_latest_state
+from autonomous_mixing.core.records.artifacts import ArtifactKind
 from autonomous_mixing.core.records.coordinator_runtime import RunRequest
 from autonomous_mixing.core.records.daw_binding import DawFaderReading
 from autonomous_mixing.core.records.daw_control import DawApplyRequest, DawInspection, DawInspectRequest
 from autonomous_mixing.core.records.daw_correction import DawContinuationRefused
-from autonomous_mixing.core.records.daw_export import DAW_EXPORT_REQUEST_FILE, DawExportManifest, DawImportRejected
+from autonomous_mixing.core.records.daw_export import (
+    DAW_EXPORT_REQUEST_FILE,
+    DawExportManifest,
+    DawImportRejected,
+    DawImportVerified,
+    daw_control_tracks,
+    daw_identical_control_tracks,
+)
 from autonomous_mixing.core.records.identifiers import RunId, VersionRef
 from autonomous_mixing.core.records.invariants import require_instance
 from autonomous_mixing.core.records.results import PortFailure, PortFailureCode, Success
@@ -203,6 +211,9 @@ def _status_of(config: DawToolConfig, run_id: str) -> dict:
         awaiting = result.checkpoint_event.payload.awaiting
         shown["awaiting_export"] = {"export_id": awaiting.request.export_id, "workspace": awaiting.workspace_directory,
                                     "files": [o.file_name for o in awaiting.request.outputs]}  # fmt: skip
+        controls = daw_control_tracks(awaiting.request.routing)
+        if controls:
+            shown["awaiting_export"]["control_tracks"] = [track.value for track in controls]
     if request is not None and request.provider_binding is not None:
         shown["classification"] = "provider_evidence_unavailable"  # never resumable or healthy on status's word
         shown["explanation"] = PROVIDER_UNVERIFIED
@@ -661,10 +672,14 @@ def _instructions(suspended: RunSuspended, *, run_id: str, tool_path: str) -> li
         f"     do not delete {DAW_EXPORT_REQUEST_FILE} and add no other files.",
         f"  4. files to export (export ID {export.export_id}):",
     ]
+    controls = daw_control_tracks(export.routing)
     for output in export.outputs:
         tracks = ", ".join(track.value for track in output.source_track_ids)
+        control = ("; control stem: not edited by this run and not a declared dependency; export it again so that it "
+                   "can be checked as unchanged"
+                   if output.kind is ArtifactKind.STEM and output.source_track_ids[0] in controls else "")  # fmt: skip
         lines.append(f"     - {output.file_name}: {output.kind.value} of tracks {tracks}; {output.channel_count} "
-                     f"channels; replaces {output.replaces.value}")  # fmt: skip
+                     f"channels; replaces {output.replaces.value}{control}")  # fmt: skip
     lines += [
         "  5. Saving and exporting are manual. Save the project yourself if you want to keep this fader position.",
         "  6. next, after exporting:",
@@ -689,6 +704,19 @@ def _objective_driven(result) -> bool:
                and isinstance(e.payload.decision.outcome, ProposeObjectiveAction) for e in result.trace.events)  # fmt: skip
 
 
+def _control_lines(result) -> list[str]:
+    """ADR-047: for every verified import, whether each control stem's bytes equal the replaced file's (a fact only)."""
+    lines = []
+    for verified in (e.payload for e in result.trace.events if isinstance(e.payload, DawImportVerified)):
+        identical = daw_identical_control_tracks(verified)
+        for track in daw_control_tracks(verified.request.routing):
+            fact = ("byte-identical to the file it replaces: compatible with a fresh export of an unchanged track, but "
+                    "does not prove one occurred" if track in identical
+                    else "bytes differ from the file it replaces; the declared guards decide")  # fmt: skip
+            lines.append(f"  control stem {track.value} (export {verified.request.export_id}): {fact}")
+    return lines
+
+
 def describe_outcome(result: RunReport | RunSuspended, *, run_id: str, tool_path: str) -> str:
     """The first-line keyword, the recorded-state block read from the records and, for a suspension, the manual
     export instructions from the saved checkpoint. The keyword names the termination only, never the run's history."""
@@ -702,6 +730,7 @@ def describe_outcome(result: RunReport | RunSuspended, *, run_id: str, tool_path
                  f"  awaiting export of the write by command {payload.write.command_id}"]  # fmt: skip
         if _objective_driven(result):
             lines.append(_OBJECTIVE_LABEL)
+        lines += _control_lines(result)
         return "\n".join(lines + _instructions(result, run_id=run_id, tool_path=tool_path))
     run = result.final_run
     lines = [f"{_keyword(result)} (run {run_id})"]
@@ -716,6 +745,7 @@ def describe_outcome(result: RunReport | RunSuspended, *, run_id: str, tool_path
               f"  authoritative: {_authority(result.authoritative)}",
               f"  verified: {result.verified.state.revision.value if result.verified is not None else 'not verified'}",
               f"  final project state: {run.final_project_state.value if run.final_project_state else 'unknown'}"]  # fmt: skip
+    lines += _control_lines(result)
     uncertain = _uncertainty(result)
     if uncertain:
         lines.append(f"  uncertain: {'; '.join(uncertain)}: inspect with 'daw status'; use 'daw recover' if it reports "

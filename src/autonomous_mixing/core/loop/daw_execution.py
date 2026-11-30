@@ -55,7 +55,12 @@ from autonomous_mixing.core.records.daw_control import (
     DawWriteRefused,
 )
 from autonomous_mixing.core.records.daw_correction import DawCorrectionSuspended, DawSessionConfig, DawStateQuery
-from autonomous_mixing.core.records.daw_export import DawExportAwaiting, DawExportRequest, DawStateBasis
+from autonomous_mixing.core.records.daw_export import (
+    DawExportAwaiting,
+    DawExportRequest,
+    DawStateBasis,
+    daw_required_outputs,
+)
 from autonomous_mixing.core.records.daw_recovery import DawRecoveryEntry
 from autonomous_mixing.core.records.decision import Decision, Situation
 from autonomous_mixing.core.records.feedback import ActionFeedback, ActionFeedbackDisposition, FeedbackStage
@@ -113,7 +118,7 @@ def prepare_daw(
     token = identities.next_token()
     progress, revision = fresh(progress, Revision, identities=identities, on_progress=on_progress)
     output_ids = []
-    for _ in range(len(session.routing.dependent_track_ids) + 2):
+    for _ in daw_required_outputs(session.binding.track_id, session.routing):
         progress, artifact_id = fresh(progress, ArtifactId, identities=identities, on_progress=on_progress)
         output_ids.append(artifact_id)
     command_id = f"apply-{token}" if isinstance(token, str) else None

@@ -27,6 +27,7 @@ from autonomous_mixing.core.records.daw_export import (
     DawRoutingDeclaration,
     DawStateBasis,
     RoutingUnknownError,
+    daw_control_tracks,
     daw_export_coverage_problem,
 )
 from autonomous_mixing.core.records.decision import ACTION_PROPOSALS, Decision
@@ -130,9 +131,15 @@ class DawSessionConfig:
             raise ValueError("DawSessionConfig permission names another track than the binding")
         if self.binding.track_id in self.routing.dependent_track_ids:
             raise ValueError("DawSessionConfig routing lists the bound track as its own dependent")
+        if self.binding.track_id in daw_control_tracks(self.routing):
+            raise ValueError("DawSessionConfig routing lists the bound track as its own control")
 
     def validate_against(self, state: ProjectState) -> None:
-        """The state must hold DAW parameter state for the bound track with exactly this binding."""
+        """The state must hold DAW parameter state for the bound track with exactly this binding.
+
+        Every control track (ADR-047) must have exactly one current stem, so that a declaration that could never be
+        exported is refused before any decision.
+        """
         require_instance(state, ProjectState, "state")
         if self.binding.project_id != state.project_id:
             raise ValueError("DawSessionConfig binding belongs to another project")
@@ -141,6 +148,10 @@ class DawSessionConfig:
         parameter = state.daw.track(self.binding.track_id)
         if parameter is None or parameter.binding != self.binding:
             raise ValueError("the state's DAW parameter state does not hold this session's binding")
+        for track in daw_control_tracks(self.routing):
+            stems = [a for a in state.audio.artifacts if a.kind is ArtifactKind.STEM and a.source_track_ids == (track,)]
+            if len(stems) != 1:
+                raise ValueError(f"control track {track} needs exactly one current stem")
 
 
 @dataclass(frozen=True)

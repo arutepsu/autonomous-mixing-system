@@ -293,6 +293,10 @@ INVENTORY = {
         "DawDependencyStatus",
         "RoutingUnknownError",
         "DawRoutingDeclaration",
+        "DawControlledRoutingDeclaration",  # ADR-047
+        "daw_control_tracks",
+        "daw_required_outputs",
+        "daw_identical_control_tracks",
         "DawExportFormat",
         "DawExportTimeline",
         "DawExportOutput",

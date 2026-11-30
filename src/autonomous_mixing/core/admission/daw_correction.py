@@ -1,9 +1,9 @@
 """DAW preflight (coordinator-integration plan, Increment 2; ADR-036): the DAW counterpart of ``preflight_execution``.
 
 Pure. It reruns admission, checks the logical workspace and the new candidate identities, and builds the
-``DawCorrectionPlan`` whose export outputs replace exactly the affected set of the target: the target's current stem,
-one current stem per declared dependent, and the single current master mix containing the target. A group containing
-the target, or a second mix containing it, is refused (ADR-035, G5). Each output is declared with the replaced
+``DawCorrectionPlan`` whose export outputs replace exactly what ``daw_required_outputs`` names: the target's current
+stem, one current stem per declared dependent and per control track (ADR-047), and the single current master mix
+containing the target. A group containing the target, or a second mix containing it, is refused (ADR-035, G5). Each output is declared with the replaced
 artifact's native channel count, and every replaced artifact must itself be an export with the session's render spec,
 rate, timeline start and frame count (``INCOMPATIBLE_AUDIO`` otherwise; Increment 3). An export with other dimensions
 is refused at import (``DIMENSIONS``). Nothing is folded down, resampled or requantized. File names are derived
@@ -21,7 +21,7 @@ from autonomous_mixing.core.records.admission import (
 )
 from autonomous_mixing.core.records.artifacts import ArtifactKind
 from autonomous_mixing.core.records.daw_correction import DawCorrectionPlan, DawPlanReady, DawSessionConfig
-from autonomous_mixing.core.records.daw_export import DawExportOutput
+from autonomous_mixing.core.records.daw_export import DawExportOutput, daw_required_outputs
 from autonomous_mixing.core.records.decision import Decision, Situation
 from autonomous_mixing.core.records.identifiers import ArtifactId, ExecutionId, Revision
 from autonomous_mixing.core.records.invariants import require_instance, require_tuple_of
@@ -43,7 +43,7 @@ def preflight_daw_correction(
     """Check one DAW correction's metadata in a fixed order; the first failure wins (wiring errors raise).
 
     1. rerun admission; 2. workspace identity; 3. a DAW parameter state for the bound target; 4. new candidate
-    revision and output IDs; 5. exactly one current stem per affected track and a master mix containing the target;
+    revision and output IDs; 5. exactly one current stem per required track and a master mix containing the target;
     6. the plan validates against the before state (``daw_export_coverage_problem``: no group of the target, no second
     mix containing it).
     """
@@ -68,20 +68,22 @@ def preflight_daw_correction(
         return reject(PreflightCode.INVALID_CANDIDATE_IDENTITY, "the candidate revision or output IDs are not new")
     if set(output_ids) & state.audio.artifact_ids:
         return reject(PreflightCode.INVALID_CANDIDATE_IDENTITY, "an output ID reuses a current artifact ID")
-    tracks = (target, *session.routing.dependent_track_ids)
-    if len(output_ids) != len(tracks) + 1:
-        raise ValueError("preflight_daw_correction needs one output ID per affected stem plus one for the master")
-    stems = []
-    for track in tracks:
-        found = [a for a in state.audio.artifacts if a.kind is ArtifactKind.STEM and a.source_track_ids == (track,)]
-        if len(found) != 1:
-            return reject(PreflightCode.UNSUPPORTED_DEPENDENCY, f"track {track} has no single current stem to replace")
-        stems.append(found[0])
-    mixes = [a for a in state.audio.artifacts if a.kind is ArtifactKind.MIX and target in a.source_track_ids]
-    if not mixes:  # defensive: a valid RunRequest already requires a current mix of every track
-        return reject(PreflightCode.UNSUPPORTED_DEPENDENCY, "no current master mix contains the target")
-    # A group of the target, or a second mix containing it, is refused by the plan's coverage rule below.
-    replaced = (*stems, mixes[0])
+    required = daw_required_outputs(target, session.routing)
+    if len(output_ids) != len(required):
+        raise ValueError("preflight_daw_correction needs one output ID per required export")
+    replaced = []
+    for kind, track in required:
+        if kind is ArtifactKind.STEM:
+            found = [a for a in state.audio.artifacts if a.kind is kind and a.source_track_ids == (track,)]
+            if len(found) != 1:
+                return reject(PreflightCode.UNSUPPORTED_DEPENDENCY,
+                              f"track {track} has no single current stem to replace")  # fmt: skip
+        else:
+            found = [a for a in state.audio.artifacts if a.kind is kind and track in a.source_track_ids]
+            if not found:  # defensive: a valid RunRequest already requires a current mix of every track
+                return reject(PreflightCode.UNSUPPORTED_DEPENDENCY, "no current master mix contains the target")
+            # A group of the target, or a second mix containing it, is refused by the plan's coverage rule below.
+        replaced.append(found[0])
     # Increment 3: native export channels are kept and nothing is converted, so every replaced artifact must itself
     # be a native export with the session's settings; before, initial and candidate stay like-for-like.
     timeline = session.export_timeline

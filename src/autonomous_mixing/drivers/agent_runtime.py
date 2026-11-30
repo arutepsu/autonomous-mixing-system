@@ -43,6 +43,7 @@ from autonomous_mixing.core.ports.coordinator_runtime import IdentitySource, Run
 from autonomous_mixing.core.records.acceptance import AcceptedReference
 from autonomous_mixing.core.records.artifacts import ArtifactKind
 from autonomous_mixing.core.records.coordinator_runtime import RunRequest
+from autonomous_mixing.core.records.daw_export import daw_required_outputs
 from autonomous_mixing.core.records.decision_exchange import canonical_json
 from autonomous_mixing.core.records.identifiers import RunId, VersionRef
 from autonomous_mixing.core.records.invariants import require_instance
@@ -349,12 +350,10 @@ class DawAgentRuntime:
             bindings.get(b.artifact_id) != b.root_key for b in preparation.root_bindings
         ):
             raise ValueError("preparation roots differ from run roots")
-        affected = {session.binding.track_id, *session.routing.dependent_track_ids}
+        required = daw_required_outputs(session.binding.track_id, session.routing)
         timeline = session.export_timeline
         for artifact in request.initial_state.audio.artifacts:
-            replaced = (artifact.kind is ArtifactKind.STEM and set(artifact.source_track_ids) & affected) or (
-                artifact.kind is ArtifactKind.MIX and session.binding.track_id in artifact.source_track_ids
-            )
+            replaced = any(artifact.kind is kind and track in artifact.source_track_ids for kind, track in required)
             if replaced and (
                 artifact.render_spec,
                 artifact.sample_rate_hz,

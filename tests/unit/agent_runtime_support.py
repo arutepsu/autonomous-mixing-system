@@ -197,6 +197,7 @@ class Setup:
         self.approvals = tuple(approvals)  # ADR-046: producer-approved objectives passed to create only
         if self.approvals:
             self.provider.mode = "objective"
+        self.routing = routing(dependents=())
         self.world = None
         self.clock = Clock(step=0.001)
         self.identities = UuidIdentitySource()
@@ -215,7 +216,7 @@ class Setup:
             BINDING,
             PROFILE,
             TrackGainPermission(T1, -6.0, 2.0),
-            routing(dependents=()),
+            self.routing,
             DawExportFormat("WAV", "DOUBLE"),
             DawExportTimeline(0.0, RATE, self.n),
             RENDER_REF,
@@ -298,12 +299,15 @@ class Setup:
 
         return RunId("run-1")
 
-    def export(self, suspended):
+    def export(self, suspended, *, t2_gain=1.0):
         data = suspended.checkpoint_event.payload
         gain = 10 ** ((data.write.after.db - BINDING.baseline_fader.db) / 20)
         files = []
         for output in data.awaiting.request.outputs:
-            values = self.a * gain if output.kind is ArtifactKind.STEM else self.a * gain + self.b
+            if output.kind is ArtifactKind.MIX:
+                values = self.a * gain + self.b * t2_gain
+            else:
+                values = self.a * gain if output.source_track_ids == (T1,) else self.b * t2_gain
             path = Path(data.awaiting.workspace_directory) / output.file_name
             sf.write(path, np.repeat(values[:, None], 2, axis=1), RATE, subtype="DOUBLE")
             files.append(

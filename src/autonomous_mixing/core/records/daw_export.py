@@ -278,6 +278,41 @@ class DawRoutingDeclaration:
 
 
 @dataclass(frozen=True)
+class DawControlledRoutingDeclaration(DawRoutingDeclaration):
+    """A routing declaration plus control tracks: re-exported only to check that they stayed unchanged (ADR-047).
+
+    A control track is not a declared dependent: the declaration makes no claim that the bound fader affects it. Its
+    fresh stem shows what the operator exported, not that the routing is independent. A subclass, so that the stored
+    form of ``DawRoutingDeclaration`` stays exactly as it was; a declaration without controls uses that record.
+    """
+
+    control_track_ids: tuple[TrackId, ...]
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        require_tuple_of(self.control_track_ids, TrackId, "DawControlledRoutingDeclaration.control_track_ids",
+                         nonempty=True, distinct=True)  # fmt: skip
+        if set(self.control_track_ids) & set(self.dependent_track_ids):
+            raise ValueError("DawControlledRoutingDeclaration control tracks cannot be declared dependents")
+
+
+def daw_control_tracks(routing: DawRoutingDeclaration) -> tuple[TrackId, ...]:
+    """The declared control tracks; empty for a declaration without controls."""
+    require_instance(routing, DawRoutingDeclaration, "routing")
+    return routing.control_track_ids if isinstance(routing, DawControlledRoutingDeclaration) else ()
+
+
+def daw_required_outputs(target: TrackId, routing: DawRoutingDeclaration) -> tuple[tuple[ArtifactKind, TrackId], ...]:
+    """The exports one correction of ``target`` requires, in order; the single calculation every stage uses.
+
+    The target's stem, one stem per declared dependent, one per control track, then the master mix containing the
+    target. It fixes the output count, the members a candidate replaces and the baselines the preflights check.
+    """
+    stems = (target, *routing.dependent_track_ids, *daw_control_tracks(routing))
+    return (*((ArtifactKind.STEM, track) for track in stems), (ArtifactKind.MIX, target))
+
+
+@dataclass(frozen=True)
 class DawExportFormat:
     """Exact libsndfile container and subtype names the operator must export (for example ``WAV``, ``PCM_24``)."""
 
@@ -335,7 +370,8 @@ class DawExportRequest:
     Identity: one execution across request, workspace and anchor; the complete binding and profile equal the
     anchor's journaled records; the candidate revision is new. Replacement: each output replaces exactly one
     before-checkpoint member of the same kind and source tracks. Coverage (routing must be declared): exactly the
-    target track's stem, one stem per declared dependent, and one master mix; members not replaced are retained.
+    target track's stem, one stem per declared dependent, one per declared control track (ADR-047), and one master
+    mix; members not replaced are retained.
     """
 
     export_id: str
@@ -401,14 +437,18 @@ def daw_export_coverage_problem(
 
     Shared by ``DawExportRequest`` and the coordinator's ``DawCorrectionPlan`` so both decide identically. Unknown
     routing raises ``RoutingUnknownError``. Each output replaces one distinct before member of the same kind and
-    source tracks; the stems are exactly the target and the declared dependents; exactly one master mix. Every before
+    source tracks; the stems are exactly those ``daw_required_outputs`` names; exactly one master mix. Every before
     member whose sources include the target must be replaced, and a group containing the target is unsupported
-    (ADR-035, G5): this slice exports stems and the master only.
+    (ADR-035, G5): this slice exports stems and the master only. The same holds for a control track (ADR-047): a
+    retained group or second mix would keep its outdated audio beside the fresh stem.
     """
     if routing.status is not DawDependencyStatus.DECLARED:
         raise RoutingUnknownError("routing dependencies must be declared, not unknown")
     if target in routing.dependent_track_ids:
         return "routing lists the bound track as its own dependent"
+    controls = daw_control_tracks(routing)
+    if target in controls:
+        return "routing lists the bound track as its own control"
     ids = [output.artifact_id for output in outputs]
     replaced = [output.replaces for output in outputs]
     keys = [daw_file_name_key(output.file_name) for output in outputs]
@@ -435,8 +475,9 @@ def daw_export_coverage_problem(
             return f"output {output.artifact_id} is outside the affected set"
     if mixes != 1:
         return "must export exactly one master mix"
-    if sorted(stems, key=str) != sorted([target, *routing.dependent_track_ids], key=str):
-        return "stems must be exactly the target track and the declared dependents"
+    required = [track for kind, track in daw_required_outputs(target, routing) if kind is ArtifactKind.STEM]
+    if sorted(stems, key=str) != sorted(required, key=str):
+        return "stems must be exactly the target track, the declared dependents and the control tracks"
     for member in before_checkpoint.artifacts:
         if target not in member.source_track_ids:
             continue
@@ -444,6 +485,9 @@ def daw_export_coverage_problem(
             return f"before member {member.artifact_id} is a group containing the target; groups are unsupported"
         if member.artifact_id not in replaced:
             return f"before member {member.artifact_id} contains the target but is not replaced"
+    for member in before_checkpoint.artifacts:
+        if set(member.source_track_ids) & set(controls) and member.artifact_id not in replaced:
+            return f"before member {member.artifact_id} contains a control track but is not replaced"
     return None
 
 
@@ -685,6 +729,23 @@ class DawImportVerified:
     @property
     def request(self) -> DawExportRequest:
         return self.files.request.awaiting.request
+
+
+def daw_identical_control_tracks(verified: DawImportVerified) -> tuple[TrackId, ...]:
+    """The control tracks whose imported file has exactly the replaced file's bytes (ADR-047). A fact, not a check.
+
+    Equality is compatible with a fresh export of an unchanged track, but does not prove that one occurred: a copy of
+    the old file looks the same.
+    """
+    require_instance(verified, DawImportVerified, "verified")
+    request, controls = verified.request, daw_control_tracks(verified.request.routing)
+    return tuple(
+        output.source_track_ids[0]
+        for output, artifact in zip(request.outputs, verified.candidate_artifacts, strict=True)
+        if output.kind is ArtifactKind.STEM
+        and output.source_track_ids[0] in controls
+        and artifact.content_hash == request.before_checkpoint.artifact_for(output.replaces).content_hash
+    )
 
 
 @dataclass(frozen=True)

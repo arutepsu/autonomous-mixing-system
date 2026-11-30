@@ -117,11 +117,12 @@ def limits(**overrides):
 class Continuation:
     def __init__(self, tmp_path, *, decisions, budget=None, journal=None, run_journal=None, host=None,
                  identity_start=0, write_inputs=True, criteria=None, measurements=None, definitions=None,
-                 objectives=(), diagnosis=None):  # fmt: skip
+                 objectives=(), diagnosis=None, session=None, protected=()):  # fmt: skip
         """``run_journal`` (a factory of request and initial reference), ``host`` and ``identity_start`` let a test
         restart a run in another process (Increment 5): a durable store, a persistent fake host, fresh identities.
         ``criteria``, ``measurements``, ``definitions`` and ``objectives`` (ADR-046) replace the default master-level
-        criteria and pass producer-approved objectives to the start only; a continuation reloads them from the trace."""
+        criteria and pass producer-approved objectives to the start only; a continuation reloads them from the trace.
+        ``session`` and ``protected`` (track IDs) replace the default DAW session and protection (ADR-047)."""
         self.objectives = tuple(objectives)
         self.diagnosis = diagnosis
         self.tmp = tmp_path
@@ -142,6 +143,9 @@ class Continuation:
         configuration = _configuration(scope=SCOPE, analysis_spec=AnalysisSpec(SPEC, (SAMPLE_RMS_DBFS,)),
                                        criteria=criteria or CRITERIA, render_spec=RenderSpec(FL_EXPORT, RATE, 2),
                                        budget_limits=budget or limits())  # fmt: skip
+        if protected:
+            context = replace(configuration.context, protected_track_ids=frozenset(protected))
+            configuration = replace(configuration, context=context)
         self.request = _run_request(
             initial_state=self.initial, configuration=configuration, policy=POLICY,
             measurements=measurements or (ConditionMeasurement(ConditionId("tg"), DEFINITION),
@@ -149,7 +153,7 @@ class Continuation:
             analysis_definitions=definitions or (DEFINITION,), alignment=ALIGNMENT,
             root_bindings=tuple(ArtifactRootBinding(m.artifact_id, "inputs") for m in members),
             stem_bindings=(StemBinding(T1, ArtifactId("s1")), StemBinding(T2, ArtifactId("s2"))),
-            mix_artifact_id=ArtifactId("mix"), daw_session=SESSION,
+            mix_artifact_id=ArtifactId("mix"), daw_session=session or SESSION,
         )  # fmt: skip
         self.fl_journal = SqliteCommandJournal(tmp_path / "fl.db", session_key="session-1")
         self.world = World(self.fl_journal, host)
@@ -193,13 +197,17 @@ class Continuation:
             return run_daw(self.request, **self.collaborators(), objectives=self.objectives)
         return run_daw(self.request, **self.collaborators())
 
-    def operator_export(self, suspended, master=ACCEPT, *, stem=0.3, extra=None, mono=False, tamper=False):
-        """The operator's manual export: writes every requested output and returns the manifest."""
+    def operator_export(self, suspended, master=ACCEPT, *, stem=0.3, stems=None, extra=None, mono=False, tamper=False):
+        """The operator's manual export: writes every requested output and returns the manifest.
+
+        ``stems`` sets single tracks' exported amplitude; ``stem`` applies to every other stem.
+        """
         awaiting = suspended.checkpoint_event.payload.awaiting
         directory = awaiting.workspace_directory
         files = []
         for output in awaiting.request.outputs:
-            amplitude = master if output.kind is ArtifactKind.MIX else stem
+            track = output.source_track_ids[0]
+            amplitude = master if output.kind is ArtifactKind.MIX else (stems or {}).get(track, stem)
             path = self.tmp / "exports" / awaiting.request.workspace.directory_token / output.file_name
             assert str(path.parent) == directory
             digest = write_wav(path, amplitude, channels=1 if mono and output.kind is ArtifactKind.MIX else 2)
