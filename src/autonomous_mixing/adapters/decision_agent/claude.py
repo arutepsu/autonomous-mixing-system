@@ -135,12 +135,21 @@ class ClaudeDecisionMaker:
     """No execution authority, retries, prompt repair, fallback or automatic pending-exchange recovery."""
 
     def __init__(
-        self, *, config: ClaudeConfig, transport, audit: DecisionAuditTrail, identities: IdentitySource, clock: RunClock
+        self,
+        *,
+        config: ClaudeConfig,
+        transport,
+        audit: DecisionAuditTrail,
+        identities: IdentitySource,
+        clock: RunClock,
+        coverage=None,
     ):
+        """``coverage`` is the run's frozen diagnosis policy context (ADR-048); without it a situation holding rows of
+        that rule is refused while the request is built, before any provider call."""
         if not isinstance(config, ClaudeConfig) or transport.config != config:
             raise ValueError("transport and decision maker configuration must agree")
         self.config, self.transport, self.audit = config, transport, audit
-        self.identities, self.clock = identities, clock
+        self.identities, self.clock, self.coverage = identities, clock, coverage
 
     def decide(self, situation: Situation, objectives=()):
         """``objectives`` (ADR-046) is the call's integrity-checked objective evidence; it is projected into the packet
@@ -167,6 +176,7 @@ class ClaudeDecisionMaker:
                 exchange_id=record.request.exchange_id,
                 requested_at=record.request.requested_at,
                 objectives=objectives,
+                coverage=self.coverage,
             )
             if expected != record.request:
                 raise ValueError("decision call conflict: situation or configuration changed")
@@ -182,7 +192,12 @@ class ClaudeDecisionMaker:
         exchange_id = self.identities.next_token()
         try:
             request = build_claude_request(
-                situation, config=self.config, exchange_id=exchange_id, requested_at=start.utc, objectives=objectives
+                situation,
+                config=self.config,
+                exchange_id=exchange_id,
+                requested_at=start.utc,
+                objectives=objectives,
+                coverage=self.coverage,
             )
         except (DecisionPacketTooLarge, ClaudeRequestTooLarge) as error:
             # Construction failures are local input/size failures; no provider request occurred.
@@ -226,6 +241,7 @@ class ClaudeDecisionMaker:
                 identities=self.identities,
                 limits=ResponseLimits(self.config.max_response_bytes),
                 objectives=objectives,
+                coverage=self.coverage,
             )
         if isinstance(outcome, Success):
             kind, decision, failure = ExchangeCompletion.VALID_DECISION, outcome.value.decision, None

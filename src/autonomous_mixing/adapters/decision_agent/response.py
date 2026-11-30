@@ -411,10 +411,10 @@ class _References:
         return tuple(self.one(a, kind, f"{field} item") for a in aliases)
 
 
-def _require_binding(packet: DecisionPacket, situation: Situation, objectives=()) -> None:
-    """The packet must be exactly the projection of ``situation`` and its objective evidence: payload contents, binding
-    and withheld text."""
-    payload, binding = project_decision_input(situation, objectives)
+def _require_binding(packet: DecisionPacket, situation: Situation, objectives=(), coverage=None) -> None:
+    """The packet must be exactly the projection of ``situation``, its objective evidence and its coverage context:
+    payload contents, binding and withheld text."""
+    payload, binding = project_decision_input(situation, objectives, coverage)
     if packet.binding != binding:
         raise ValueError("the packet binding does not match this decision input (call, state, context, controller, "
                          "alias map or withheld text)")  # fmt: skip
@@ -444,11 +444,12 @@ def parse_decision_response(
     identities: IdentitySource,
     limits: ResponseLimits,
     objectives=(),
+    coverage=None,
 ) -> PortResult[DecisionResponse]:
     """Parse one recorded public response of ``request`` for ``situation`` into a validated ``DecisionResponse``.
 
     ``objectives`` is the call's objective evidence (ADR-046); its approvals are what an objective-driven proposal may
-    name. Without it, such a proposal is invalid."""
+    name. Without it, such a proposal is invalid. ``coverage`` is the context the packet was built with (ADR-048)."""
     require_instance(public_response, RecordedDecisionResponse, "public_response")
     require_instance(request, DecisionExchangeRequest, "request")
     packet = request.packet
@@ -462,7 +463,7 @@ def parse_decision_response(
                          f"{request.response_schema.version}; this parser implements {RESPONSE_SCHEMA.name}@"
                          f"{RESPONSE_SCHEMA.version} and never reinterprets or revalidates another version")  # fmt: skip
     objectives = tuple(objectives)
-    _require_binding(packet, situation, objectives)
+    _require_binding(packet, situation, objectives, coverage)
     envelope = public_response.envelope
     if envelope is ResponseEnvelope.REFUSED:
         return PortFailure(PortFailureCode.UNAVAILABLE, "the provider refused the request; this is not a model "

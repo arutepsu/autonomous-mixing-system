@@ -8,7 +8,7 @@ from masking_diagnosis_support import experimental_plan, experimental_policy, su
 from test_claude_config import config
 from test_claude_decision_maker import Transport, maker
 from test_coordinator import Identities, propose
-from test_r5a_coordinator_gate import bound_harness, execute
+from test_r5a_coordinator_gate import bound_harness, coverage_of, execute
 from test_r5a_decision_evidence import binding
 from test_run_recording_contracts import T1, T2
 
@@ -37,9 +37,14 @@ def test_core_checks_proof_settings_against_the_frozen_run_binding(tmp_path, fie
             )
             return replace(proof, exchange=replace(proof.exchange, request=replace(request, **{field: value})))
 
-    source = ForgingSource(binding=h.request.provider_binding, config=config(), audit=store)
+    source = ForgingSource(binding=h.request.provider_binding, config=config(), audit=store, coverage=coverage_of(h))
     decider = ClaudeDecisionMaker(
-        config=config(), transport=Transport(), audit=store, identities=Identities(), clock=h.clock
+        config=config(),
+        transport=Transport(),
+        audit=store,
+        identities=Identities(),
+        clock=h.clock,
+        coverage=coverage_of(h),
     )
     try:
         report = execute(h, decider, source)

@@ -1,6 +1,7 @@
 """Read-only R5A provenance checks; owns no provider transport, DSP, coordinator or journal writes."""
 
 from autonomous_mixing.adapters.decision_agent.config import ClaudeConfig
+from autonomous_mixing.adapters.decision_agent.coverage import MaskingCoverageContext
 from autonomous_mixing.adapters.decision_agent.prompt import PROMPT, build_claude_request, provider_identity
 from autonomous_mixing.adapters.decision_agent.response import RESPONSE_SCHEMA
 from autonomous_mixing.core.loop.objectives import objective_evidence_at
@@ -23,9 +24,12 @@ class ConfiguredDecisionEvidenceSource:
 
     analysis_verifier is the configured directional analyzer (verify_evidence); no second file reader or database.
     It is required when a stored response contains P1 observations. Constructor performs no I/O.
+    coverage (ADR-048) must hold exactly the run binding's frozen diagnosis policy.
     """
 
-    def __init__(self, *, binding: ProviderRunBinding, config: ClaudeConfig, audit, analysis_verifier=None):
+    def __init__(
+        self, *, binding: ProviderRunBinding, config: ClaudeConfig, audit, analysis_verifier=None, coverage=None
+    ):
         require_instance(binding, ProviderRunBinding, "provider binding")
         require_instance(config, ClaudeConfig, "provider config")
         if (binding.provider, binding.prompt, binding.response_schema) != (
@@ -34,6 +38,11 @@ class ConfiguredDecisionEvidenceSource:
             RESPONSE_SCHEMA,
         ):
             raise ValueError("provider configuration differs from frozen run binding")
+        if coverage is not None:
+            require_instance(coverage, MaskingCoverageContext, "coverage")
+            if coverage.policy != binding.diagnosis_policy:
+                raise ValueError("coverage policy differs from the frozen run binding")
+        self._coverage = coverage
         self._binding, self._config, self._audit, self._analysis = binding, config, audit, analysis_verifier
 
     @property
@@ -57,6 +66,7 @@ class ConfiguredDecisionEvidenceSource:
                 exchange_id=record.request.exchange_id,
                 requested_at=record.request.requested_at,
                 objectives=tuple(objectives),
+                coverage=self._coverage,
             )
             if expected != record.request:
                 raise ValueError("exact Situation-derived request differs from the recorded exchange")

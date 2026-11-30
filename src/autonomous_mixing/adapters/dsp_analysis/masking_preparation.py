@@ -49,7 +49,13 @@ from pathlib import Path
 
 import numpy as np
 
-from autonomous_mixing.adapters.dsp_analysis.bands import dist10_long_bands
+from autonomous_mixing.adapters.dsp_analysis.bands import (
+    DIST10_LONG_BO_44100,
+    DIST10_LONG_BU_44100,
+    DIST10_LONG_W1_44100,
+    DIST10_LONG_W2_44100,
+    dist10_long_bands,
+)
 from autonomous_mixing.adapters.dsp_analysis.front_end import dist10_clip_to_bands
 from autonomous_mixing.adapters.dsp_analysis.partitions import dist10_long_partition_map
 from autonomous_mixing.adapters.dsp_analysis.thresholds import DIST10_LONG_QTHR_44100
@@ -417,6 +423,31 @@ def _at_least_db_above(values: np.ndarray, reference: np.ndarray, db: float) -> 
             floor *= 10.0**part
             exponent -= part
     return values >= floor
+
+
+def dist10_long_band_fft_bins() -> tuple[tuple[tuple[int, int, float], ...], ...]:
+    """The FFT bins of each of the 21 bands as ``(first, last, weight)`` ranges, derived from the endpoint tables
+    of ``bands`` and ``partition_l`` (no second table).
+
+    ``weight`` is the factor a bin's energy has in the band (the endpoint weights; 1.0 inside). Ranges need not be
+    contiguous: band 0 also receives bins 465-512 through partition 0. Neighbouring bands share their endpoint
+    partitions. A bin is a spectral window's line, not a brick-wall frequency range.
+    """
+    partition = dist10_long_partition_map()
+    described = []
+    for bu, bo, w1, w2 in zip(DIST10_LONG_BU_44100, DIST10_LONG_BO_44100, DIST10_LONG_W1_44100,
+                              DIST10_LONG_W2_44100, strict=True):  # fmt: skip
+        ranges: list[tuple[int, int, float]] = []
+        for k, b in enumerate(int(p) for p in partition):
+            if not bu <= b <= bo:
+                continue
+            weight = w1 if b == bu else w2 if b == bo else 1.0
+            if ranges and ranges[-1][1] == k - 1 and ranges[-1][2] == weight:
+                ranges[-1] = (ranges[-1][0], k, weight)
+            else:
+                ranges.append((k, k, weight))
+        described.append(tuple(ranges))
+    return tuple(described)
 
 
 def experimental_cell_flags(masker, target, cells, policy, noise, quiet) -> dict[str, np.ndarray]:

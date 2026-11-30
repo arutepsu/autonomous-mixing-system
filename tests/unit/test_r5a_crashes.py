@@ -4,9 +4,11 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from test_claude_config import config
+from test_r5a_coordinator_gate import coverage_of
 
 from autonomous_mixing.adapters.journal.decision_exchange import SqliteDecisionExchangeStore
 from autonomous_mixing.adapters.journal.sqlite_run import SqliteRunJournal
@@ -20,7 +22,7 @@ CHILD = r"""
 import os,sys
 from pathlib import Path
 sys.path.insert(0,'tests/unit')
-from test_r5a_coordinator_gate import bound_harness,execute
+from test_r5a_coordinator_gate import coverage_of,bound_harness,execute
 from test_coordinator import Identities
 from test_claude_config import config
 from test_claude_decision_maker import Transport
@@ -49,8 +51,8 @@ class CrashEvidence(ConfiguredDecisionEvidenceSource):
   if point=='completed':os._exit(77)
   return super().verify(*a)
 h.journal=CrashJournal()
-maker=ClaudeDecisionMaker(config=config(),transport=CrashTransport(),audit=audit,identities=Identities(),clock=h.clock)
-evidence=CrashEvidence(binding=h.request.provider_binding,config=config(),audit=audit)
+maker=ClaudeDecisionMaker(config=config(),transport=CrashTransport(),audit=audit,identities=Identities(),clock=h.clock,coverage=coverage_of(h))
+evidence=CrashEvidence(binding=h.request.provider_binding,config=config(),audit=audit,coverage=coverage_of(h))
 execute(h,maker,evidence)
 raise RuntimeError('crash point not reached')
 """
@@ -76,7 +78,8 @@ def test_crash_releases_locks_but_never_authorizes_resume_or_resend(tmp_path, po
         entry = audit.read(DecisionCallKey(run.run_id, 1)).record
         assert entry.status is (ExchangeStatus.PENDING if point == "pending" else ExchangeStatus.COMPLETED)
         assert isinstance(classify_run(snapshot, None), RunInterrupted)
-        verifier = ConfiguredDecisionEvidenceSource(binding=binding, config=config(), audit=audit)
+        coverage = coverage_of(SimpleNamespace(request=snapshot.events[0].payload))
+        verifier = ConfiguredDecisionEvidenceSource(binding=binding, config=config(), audit=audit, coverage=coverage)
         problem = verifier.verify_run(snapshot)
         assert (problem is None) == (point == "observation")
         # No DecisionMaker/transport is constructed by reopening or verifying evidence.

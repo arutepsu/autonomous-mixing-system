@@ -1,7 +1,7 @@
 """Explicit provider input projection: ``Situation`` -> ``DecisionPacket`` (R3 Task 2; plan section 4).
 
 An allowlist projection, never ``asdict`` or the record codec: every outbound field is written here. The packet
-(schema ``autonomous_mixing.decision_packet@3``; ADR-045 and ADR-046, Proposed) carries:
+(schema ``autonomous_mixing.decision_packet@4``; ADR-045, ADR-046 and ADR-048, Proposed) carries:
 
 - producer context: per-track declared role (or null: unknown), protection, preferences as verbatim **data** with
   their assertion provenance; current absolute application gain per track and which coordinate it is;
@@ -11,6 +11,8 @@ An allowlist projection, never ``asdict`` or the record codec: every outbound fi
 - diagnosis coverage and ``problem_candidates`` (diagnosed problems, never actions) with ``evidence_refs`` aliases and
   the full evidence statement (strength, uncertainty, representation, insufficiency flag, limitations, missing
   information), unchanged;
+- each masking coverage row's ``assessment`` (ADR-048): what the frozen diagnosis policy covered and did not cover, and
+  its uncalibrated minimums; null for rows without that rule. Facts about coverage, never a diagnosis;
 - ``decision_options``: the explicit proposal bases (a supplied problem candidate, ADR-045 policy A; and, for a run
   with producer approvals, an approved measured objective, ADR-046), whether ``propose_action`` and
   ``propose_objective_action`` are available and the factual reasons when not, execution budgets that are already
@@ -50,6 +52,7 @@ The payload must not exceed ``PacketLimits.max_payload_bytes`` (UTF-8): an overs
 import hashlib
 from dataclasses import dataclass
 
+from autonomous_mixing.adapters.decision_agent.coverage import MaskingCoverageContext, assessment, matched_jobs
 from autonomous_mixing.core.records.capabilities import AvailableTrackGain
 from autonomous_mixing.core.records.context import AssertionSource
 from autonomous_mixing.core.records.decision import Situation
@@ -82,7 +85,7 @@ from autonomous_mixing.core.records.objectives import ObjectiveEvidence
 from autonomous_mixing.core.records.observation import AnalysisScope, MeasuredScalar, Observation
 from autonomous_mixing.core.records.verification import AbsoluteGuard, CheckStatus, DeltaGuard
 
-PACKET_SCHEMA = VersionRef("autonomous_mixing.decision_packet", "3")
+PACKET_SCHEMA = VersionRef("autonomous_mixing.decision_packet", "4")
 PROPOSAL_BASIS = "supplied_problem_candidate"  # ADR-045 policy A
 OBJECTIVE_BASIS = "approved_objective"  # ADR-046, only for a run with producer approvals
 ALIAS_STRATEGY = VersionRef("autonomous_mixing.alias.sha256_run_scoped", "1")
@@ -172,7 +175,21 @@ SEMANTICS = {
     "uncertainty": "diagnosis statements are reported as supplied; an uncalibrated statement is not a probability",
     "withheld_text": (
         "technical reasons for unavailable measurements and diagnosis coverage explanations are not sent; "
-        '"unavailable": true and the coverage status are the public facts'
+        '"unavailable": true, the coverage status and the assessment block are the public facts'
+    ),
+    "diagnosis_coverage": (
+        'status "assessed" means that the experimental rule ran on only the listed tested cells of configured_bands, '
+        "frozen on the run's initial state; a configured band with zero tested_cells was not assessed. It says nothing "
+        "about not_assessed_bands, the untested cells, other track pairs or the opposite direction. Excluded means not "
+        "assessed: it is not a detected fault and not an all-clear. fft_bins lists [first_bin, last_bin, weight] "
+        "exactly as the model maps FFT bins to a model band: some bands are not contiguous, neighbouring bands share "
+        "weighted bins, and a bin is a line of a spectral window centred at bin * bin_spacing_hz, so a model band is "
+        "not a precise physical frequency range. The masker's thresholds include spreading between model partitions, "
+        "so masker energy in a band that is not assessed can still affect thresholds in configured bands. A cell is "
+        "one overlapping analysis window in one band. The rule's minimums and screens are uncalibrated engineering "
+        "settings: a candidate is reported only when all of them are met, a value close to a minimum is not partial "
+        "evidence, and neither meeting nor missing one proves audible masking or its absence. Coverage is information "
+        "for judging how limited the evidence is; it is not a proposal basis and not a request to act or to abstain"
     ),
 }
 
@@ -344,7 +361,7 @@ def _criteria(situation: Situation, alias: _Aliases) -> dict:
     }
 
 
-def _coverage(coverage: DiagnosisCoverage, alias: _Aliases) -> dict:
+def _coverage(coverage: DiagnosisCoverage, alias: _Aliases, jobs, context) -> dict:
     value = alias(AliasKind.COVERAGE, coverage.coverage_id)
     alias.withhold(value, "explanation", coverage.explanation)
     return {
@@ -353,6 +370,9 @@ def _coverage(coverage: DiagnosisCoverage, alias: _Aliases) -> dict:
         "scope": _scope(coverage.scope, alias),
         "status": coverage.status.value,
         "method": None if coverage.method is None else [coverage.method.name, coverage.method.version],
+        "assessment": assessment(jobs[coverage.coverage_id], context, lambda t: alias(AliasKind.TRACK, t))
+        if coverage.coverage_id in jobs
+        else None,
     }
 
 
@@ -583,14 +603,19 @@ def _history(situation: Situation, alias: _Aliases) -> list:
     ]
 
 
-def project_decision_input(situation: Situation, objectives=()) -> tuple[str, DecisionPacketBinding]:
+def project_decision_input(
+    situation: Situation, objectives=(), coverage: MaskingCoverageContext | None = None
+) -> tuple[str, DecisionPacketBinding]:
     """The unbounded canonical outbound payload of ``situation`` and its local binding (no size check).
 
     The parser re-projects with this function and requires an exact match, so a packet is bound to the full projected
     contents and the withheld text of its input, not only to identifiers. ``objectives`` (ADR-046) is the call's
     integrity-checked objective evidence, one record per producer approval; it is part of the projected contents.
+    ``coverage`` (ADR-048) is the run's frozen diagnosis policy with the model's band mapping; ``ValueError`` when the
+    situation's masking coverage needs it and it is missing, or when the two do not match exactly.
     """
     require_instance(situation, Situation, "situation")
+    jobs = matched_jobs(situation.diagnosis, coverage)
     objectives = tuple(objectives)
     for evidence in objectives:
         require_instance(evidence, ObjectiveEvidence, "objective evidence")
@@ -619,7 +644,7 @@ def project_decision_input(situation: Situation, objectives=()) -> tuple[str, De
         ),  # fmt: skip
         "criteria": _criteria(situation, alias),
         "diagnosis": {
-            "coverage": [_coverage(c, alias) for c in situation.diagnosis.coverage],
+            "coverage": [_coverage(c, alias, jobs, coverage) for c in situation.diagnosis.coverage],
             "problem_candidates": [_candidate(c, alias) for c in situation.diagnosis.candidates],
         },
         "decision_options": _decision_options(situation, objectives, objective_documents),
@@ -639,12 +664,14 @@ def project_decision_input(situation: Situation, objectives=()) -> tuple[str, De
     return payload, binding
 
 
-def build_decision_packet(situation: Situation, *, limits: PacketLimits, objectives=()) -> DecisionPacket:
-    """Project ``situation`` (and its objective evidence) onto the versioned outbound packet; ``DecisionPacketTooLarge``
+def build_decision_packet(
+    situation: Situation, *, limits: PacketLimits, objectives=(), coverage: MaskingCoverageContext | None = None
+) -> DecisionPacket:
+    """Project ``situation`` (with its objective evidence and coverage context) onto the versioned outbound packet; ``DecisionPacketTooLarge``
     beyond ``limits``."""
     require_instance(situation, Situation, "situation")
     require_instance(limits, PacketLimits, "limits")
-    payload, binding = project_decision_input(situation, objectives)
+    payload, binding = project_decision_input(situation, objectives, coverage)
     size = len(payload.encode("utf-8"))
     if size > limits.max_payload_bytes:
         raise DecisionPacketTooLarge(

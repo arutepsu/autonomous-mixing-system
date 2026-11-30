@@ -15,6 +15,7 @@ from autonomous_mixing.adapters.audio_io.limits import AudioReadLimits
 from autonomous_mixing.adapters.audio_io.locations import resolve_artifact_location
 from autonomous_mixing.adapters.decision_agent.claude import ClaudeDecisionMaker
 from autonomous_mixing.adapters.decision_agent.config import ClaudeConfig
+from autonomous_mixing.adapters.decision_agent.coverage import MaskingCoverageContext
 from autonomous_mixing.adapters.decision_agent.prompt import PROMPT, config_from_identity, provider_identity
 from autonomous_mixing.adapters.decision_agent.response import RESPONSE_SCHEMA
 from autonomous_mixing.adapters.decision_agent.transport import ClaudeMessagesTransport
@@ -26,8 +27,10 @@ from autonomous_mixing.adapters.dsp_analysis.file_analyzer import SAMPLE_PEAK_DB
 from autonomous_mixing.adapters.dsp_analysis.masking_preparation import (
     MaskingPreparer,
     PreparationStoreError,
+    dist10_long_band_fft_bins,
     load_prepared_plan,
 )
+from autonomous_mixing.adapters.dsp_analysis.partitions import LONG_BINS
 from autonomous_mixing.adapters.fl_studio.controller import FlStudioParameterController
 from autonomous_mixing.adapters.fl_studio.journal import SqliteCommandJournal
 from autonomous_mixing.adapters.fl_studio.transport import WinMMTransport
@@ -522,11 +525,14 @@ class DawAgentRuntime:
                 }
             )
             self.diagnosis = ConfiguredDiagnosisSource(policy=policy, identities=identities)
+            # ADR-048: one context from the frozen policy, for the request and for its provenance check
+            coverage = MaskingCoverageContext(policy, dist10_long_band_fft_bins(), 2 * (LONG_BINS - 1))
             self.evidence = ConfiguredDecisionEvidenceSource(
                 binding=request.provider_binding,
                 config=provider_config,
                 audit=self.audit,
                 analysis_verifier=self.masking,
+                coverage=coverage,
             )
             self.inspector = FileStateIntegrityInspector(roots, **read)
             self.fl_journal = SqliteCommandJournal(config.fl_journal, session_key=config.session_key)
@@ -549,7 +555,12 @@ class DawAgentRuntime:
             )
             stack.callback(transport.close)
             self.decision_maker = ClaudeDecisionMaker(
-                config=provider_config, transport=transport, audit=self.audit, identities=identities, clock=clock
+                config=provider_config,
+                transport=transport,
+                audit=self.audit,
+                identities=identities,
+                clock=clock,
+                coverage=coverage,
             )
             self.export_handoff = FileExportHandoff(
                 root=WorkspaceRoot(request.output_root_key, roots[request.output_root_key]),

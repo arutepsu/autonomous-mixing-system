@@ -328,10 +328,10 @@ def test_call_schema_enumerates_exactly_the_packet_aliases_and_is_deterministic(
     again = build_claude_request(s, config=config(), exchange_id="ex-1", requested_at=UTC)
     assert first == again and (first.prompt, first.response_schema) == (PROMPT, RESPONSE_SCHEMA)
     assert (PROMPT.version, RESPONSE_SCHEMA.version, PACKET_SCHEMA.version) == (
+        "4",
         "3",
-        "3",
-        "3",
-    )  # v3 (ADR-046) supersedes v2; v1 and v2 records stay refused
+        "4",
+    )  # ADR-048: packet and prompt v4; the response schema did not change; v1 to v3 runs stay refused
 
 
 def test_abstention_meanings_cover_exactly_the_core_reasons():
