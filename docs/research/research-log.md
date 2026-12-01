@@ -3459,3 +3459,33 @@ After the E2 observations the owner approved exact wording for two edits of the 
 Tests first: the four pinned versions and a new test over the complete built request failed (5 failures), then passed; the implemented text equals the approved wording exactly. Afterwards 1,584 affected unit and architecture tests passed. No provider call, live MIDI or dataset change. The earlier experiment records were not touched; the scripts that pin the v6 source stop on this one and need a checkout of 1ed68f9. The instructions are sent; whether the model follows them is not established.
 
 Final verification of prompt v7: one full run passed 8,252 tests, 4 skipped, no failures (exit 0), in 515.16 s; documentation was edited while it ran. Afterwards only a comment in one new test line was removed for the formatter, and that file passed again (55 tests). Lint, formatting, lock consistency and `git diff --check` passed. Everything remains uncommitted.
+
+## 2026-12-01 — E2 comparison of prompt 7 reasoning instructions prepared (no dispatch)
+
+At HEAD 53cabfd, prepared the three hypothesis-withheld HT02 requests of e2-ht02-no-hypothesis-v002 again under the prompt 7 passages, in the create-only folder evaluation/e2-ht02-prompt7-v001. Production code unchanged. Provider calls, MIDI, renders and writes: zero; no dispatcher was written.
+
+Per case exactly one content field differs from v002, the system text, and only by the two approved passages (826 bytes); 79 alias strings differ with new run IDs, with the same order and identity of every reference. The local prompt label is e2.ht02.claude_prompt@7-variant-2; the packet label and all other content are those of v002. Requests rebuild exactly, a standard-library check agrees, and scripted replies in both directions, no change and abstention give the expected gate results. All earlier experiment files (55, 28 and 58) are unchanged; their source-pinned checks were not modified or called and need the E2 source.
+
+Four descriptive review items and their categories are fixed in the folder's README.md before any call. Limits stated there: one call per case, related variants, and passages and rules written after reading earlier answers to the same cases, so this is no independent test and not blind. No private mapping, reference audio or evaluation label was opened. Payloads await review; changes remain uncommitted.
+
+## 2026-12-01 — E2 prompt 7 dispatcher written for review (not run)
+
+On the owner's request, derived dispatch.py in evaluation/e2-ht02-prompt7-v001 from the reviewed v002 dispatcher (hash verified first). Apart from comments, only the source of the interface, situations and coverage helper differs; one call per case, separate audits, exact-hash single send, no retries and the stop rule are unchanged. It starts only with the three request hashes. The asserted offline check, also derived from v002, passes eleven scenarios and one rerun with the real transport class over a non-network stand-in. No provider call, MIDI, render or write; earlier experiment files are unchanged. Dispatch needs separate authorization.
+
+## 2026-12-01 — E2 prompt 7 comparison: rules clarified, v002 ratings frozen (no dispatch)
+
+Review accepted the v002 import, the rules with a clarification (qualifying a statement does not excuse arithmetic that contradicts supplied values; an explicitly uncertain musical judgement is not automatically an error) and the limitation wording, and asked for the v002 ratings before dispatch. rules-clarification.md holds both and the reading conventions. The three v002 responses are rated in baseline-ratings.json, with excerpts checked as exact quotes of the recorded responses and ambiguities listed, and frozen in baseline-frozen.json.
+
+Issue present: numerical consistency in case-003 only; separation in all three; direction and amount in none, each with a thin explanation of 1.5 dB noted as an ambiguity; guard predictions in all three, each with qualified wording elsewhere. These are descriptive and not blind: the rater knows all earlier answers, and the prompt passages were written from them. No provider call, MIDI, render or write; payloads, dispatcher and earlier files are unchanged.
+
+## 2026-12-01 — E2 prompt 7 comparison completed: no improvement established
+
+After explicit owner authorization of the three exact payloads, the reviewed dispatcher made one call per case (claude-sonnet-4-6, no retry): three HTTP 200 responses, 23,787 input and 2,736 output tokens, three ProposeExploratoryAction results of +1.5 dB on t02, gate ReadyForAdmission. Against v002, case-002 changed from -1.5 to +1.5 dB; the other two are unchanged. No MIDI, render, write, export or acceptance; the private key was not read.
+
+Ratings under the frozen conventions, with the v002 baseline unrevised: numerical consistency issue in case-002 (new: 1.5 dB of a 2.3 dB gap called halving) and case-003 (as in v002); separation issue in case-002 and case-003, none observed in case-001 (v002: all three); direction and amount none in either set, where the lenient convention could not show a change; guard predictions issue in case-001 and case-003, none observed in case-002 (v002: all three). Ambiguities and excerpts are recorded. case-003 says the gain narrows the gap and, in the same sentence, that Bass is already louder.
+
+The answers now name the amount as a judgement and the peak guard as a prediction, but still contradict values and claim guard safety in places. No improvement is established and no difference can be attributed to the wording: one call per case, different times, related variants, one informed rater, and passages written from these same cases. All nine E2 answers so far use 1.5 dB.
+
+Offline verification: exact rebuild, reparse, gate recomputation, nine audit phases, unchanged earlier files, no credential in any file, all excerpts exact quotes. Results: evaluation/e2-ht02-prompt7-v001/RESULT.md. Production code unchanged; log entries remain uncommitted.
+
+Open questions: why the amount never varies, whether the direction under one condition is stable over repeated calls, and whether any instruction makes the model check a relationship it states.
