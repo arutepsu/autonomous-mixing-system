@@ -41,7 +41,12 @@ from autonomous_mixing.core.records.observation import (
     validate_observation_sources,
 )
 from autonomous_mixing.core.records.project import ProjectState
-from autonomous_mixing.core.records.provider_run import HypothesisProviderRunBinding, ProviderRunBinding
+from autonomous_mixing.core.records.provider_run import (
+    RUN_BINDINGS,
+    DawHypothesisAgentBinding,
+    HypothesisProviderRunBinding,
+    ProviderRunBinding,
+)
 from autonomous_mixing.core.records.rendering import (
     ExecutionWorkspace,
     RenderedCandidate,
@@ -264,9 +269,13 @@ class RunRequest:
     def __post_init__(self) -> None:
         if self.provider_binding is not None:
             require_instance(self.provider_binding, ProviderRunBinding, "provider binding")
-            if isinstance(self.provider_binding, HypothesisProviderRunBinding):
-                # ADR-050: the loop, status and reopen checks read the screened policy; refused before any operation
-                raise ValueError("the hypothesis provider binding is not composed into any run yet")
+            kind = type(self.provider_binding)
+            if kind is HypothesisProviderRunBinding:  # ADR-050: no runtime settings, so no runtime owns it
+                raise ValueError("the generic hypothesis provider binding is not composed into any run")
+            if kind not in RUN_BINDINGS:  # ADR-051: every consumer supports exactly these types
+                raise ValueError(f"unsupported provider binding type {kind.__name__}")
+            if kind is DawHypothesisAgentBinding and self.daw_session is None:
+                raise ValueError("the owned hypothesis binding needs a DAW session")
         require_instance(self.run_id, RunId, "RunRequest.run_id")
         require_instance(self.initial_state, ProjectState, "RunRequest.initial_state")
         require_instance(self.configuration, RunConfiguration, "RunRequest.configuration")

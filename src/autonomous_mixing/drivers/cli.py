@@ -287,6 +287,10 @@ def _status_lines(shown: dict, tool_path: str) -> list[str]:
                      f"parameters {json.dumps(provider['parameters'], sort_keys=True)}")  # fmt: skip
         digests = f"; runtime settings sha256 {provider['runtime_settings_sha256']}" if (
             "runtime_settings_sha256" in provider) else ""  # fmt: skip
+        meaning = f" ({provider['diagnosis_mode_meaning']})" if "diagnosis_mode_meaning" in provider else ""
+        mapping = f"; band mapping sha256 {provider['band_mapping_sha256']}" if (
+            "band_mapping_sha256" in provider) else ""  # fmt: skip
+        lines.append(f"  diagnosis mode {provider['diagnosis_mode']}{meaning}{mapping}")
         lines.append(f"  prompt {provider['prompt']}; response schema {provider['response_schema']}; diagnosis method "
                      f"{provider['diagnosis_method']}; prepared plan sha256 {provider['prepared_plan_sha256']}"
                      f"{digests}")  # fmt: skip

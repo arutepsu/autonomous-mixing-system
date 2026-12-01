@@ -58,6 +58,7 @@ One file per decision, named `NNNN-short-title.md`. Accepted ADRs are not edited
 | [049](0049-offline-experimental-interaction-hypotheses.md) | Offline experimental interaction hypotheses | 2026-11-30 | Proposed; opt-in offline prototype; custom-wiring gap closed by ADR-050 |
 
 | [050](0050-informational-hypotheses-in-the-decision-interface.md) | Informational hypotheses in the decision interface (Increment A) | 2026-11-30 | Proposed; runtime activation pending |
+| [051](0051-owned-hypothesis-runtime-composition.md) | Owned hypothesis runtime composition (Increment B1) | 2026-12-01 | Proposed; extends ADR-041/042/046/048 to 050; no CLI selection |
 
 ## Template
 

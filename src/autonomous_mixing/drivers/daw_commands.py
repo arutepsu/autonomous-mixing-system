@@ -42,6 +42,8 @@ from autonomous_mixing.core.records.daw_export import (
 )
 from autonomous_mixing.core.records.identifiers import RunId, VersionRef
 from autonomous_mixing.core.records.invariants import require_instance
+from autonomous_mixing.core.records.masking_diagnosis import measurement_policy_of
+from autonomous_mixing.core.records.provider_run import HypothesisProviderRunBinding
 from autonomous_mixing.core.records.results import PortFailure, PortFailureCode, Success
 from autonomous_mixing.core.records.run import FinalProjectState, RunOutcome
 from autonomous_mixing.core.records.run_report import RunReport, RunSuspended
@@ -137,8 +139,12 @@ def _ref(reference) -> str:
 
 
 def _provider(binding) -> dict:
-    """The stored provider identity and policy references; local runtime settings only as a SHA-256, never content."""
+    """The stored provider identity and policy references; local runtime settings only as a SHA-256, never content.
+
+    ADR-051: the mode follows from the binding type; the method is the policy's own (for hypotheses the outer rule), while
+    the prepared plan belongs to its measurement policy."""
     identity, policy = binding.provider, binding.diagnosis_policy
+    hypotheses = isinstance(binding, HypothesisProviderRunBinding)
     shown = {
         "binding": type(binding).__name__,
         "provider": identity.provider,
@@ -147,10 +153,14 @@ def _provider(binding) -> dict:
         "parameters": json.loads(identity.parameters),
         "prompt": _ref(binding.prompt),
         "response_schema": _ref(binding.response_schema),
+        "diagnosis_mode": "interaction_hypotheses" if hypotheses else "screened",
         "diagnosis_method": _ref(policy.method),
-        "prepared_plan_sha256": policy.measurement_plan.prepared_digest,
+        "prepared_plan_sha256": measurement_policy_of(policy).measurement_plan.prepared_digest,
     }
-    settings = getattr(binding, "runtime_settings", None)  # only DawAgentBinding records local settings
+    if hypotheses:
+        shown["diagnosis_mode_meaning"] = "informational, not an action basis"
+        shown["band_mapping_sha256"] = binding.mapping_sha256
+    settings = getattr(binding, "runtime_settings", None)  # only owned bindings record local settings
     if isinstance(settings, str):
         shown["runtime_settings_sha256"] = hashlib.sha256(settings.encode("utf-8")).hexdigest()
     return shown

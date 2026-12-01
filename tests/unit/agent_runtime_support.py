@@ -147,8 +147,9 @@ class ProviderTransport:
 
 class Setup:
     def __init__(self, root: Path, *, silent=False, gains=(0.0,), frames=N, region=REGION, target_counts=2048,
-                 approvals=()):  # fmt: skip
+                 approvals=(), diagnosis_mode=None):  # fmt: skip
         self.root = root
+        self.diagnosis_mode = diagnosis_mode  # None: the caller passes nothing, so the runtime's default applies
         self.config = load_config(write_config(root))
         self.n = frames
         k = np.arange(frames)
@@ -291,6 +292,7 @@ class Setup:
             provider_transport_factory=lambda config, key: self.provider,
             fl_transport_factory=self.fl_factory,
             **({"objective_approvals": self.approvals} if self.approvals else {}),
+            **({"diagnosis_mode": self.diagnosis_mode} if self.diagnosis_mode is not None else {}),
         )
 
     @property

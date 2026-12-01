@@ -16,6 +16,7 @@ from autonomous_mixing.core.records.decision import DecisionResponse
 from autonomous_mixing.core.records.decision_evidence import DecisionEvidenceRejected, DecisionEvidenceVerified
 from autonomous_mixing.core.records.decision_exchange import ExchangeFound, call_key_of
 from autonomous_mixing.core.records.invariants import require_instance
+from autonomous_mixing.core.records.masking_diagnosis import measurement_policy_of
 from autonomous_mixing.core.records.objectives import ObjectiveApprovalSet
 from autonomous_mixing.core.records.provider_run import HypothesisProviderRunBinding, ProviderRunBinding
 from autonomous_mixing.core.records.results import PortFailure, Success
@@ -137,7 +138,8 @@ class ConfiguredDecisionEvidenceSource:
                         ) + (StateEvidence(state, response.observations, requests[0].alignment),)
                         required = {o.observation_id for o in response.observations if o.metric.name.startswith("p1.")}
                         refs = {r.observation_id: r for r in response.evidence}
-                        frozen_digest = self.binding.diagnosis_policy.measurement_plan.prepared_digest
+                        source = measurement_policy_of(self.binding.diagnosis_policy)
+                        frozen_digest = source.measurement_plan.prepared_digest
                         if not required <= set(refs) or any(refs[i].prepared_digest != frozen_digest for i in required):
                             return "P1 evidence associations are missing or use another frozen plan"
                         if required:

@@ -216,3 +216,17 @@ class ExperimentalMaskingHypothesisPolicy:
         require_instance(self.source_policy, ExperimentalMaskingDiagnosisPolicy, "hypothesis source policy")
         if self.method != experimental_hypothesis_method(self.source_policy):
             raise ValueError("hypothesis method must be bound to exactly this source policy's prepared plan")
+
+
+def measurement_policy_of(
+    policy: ExperimentalMaskingDiagnosisPolicy | ExperimentalMaskingHypothesisPolicy,
+) -> ExperimentalMaskingDiagnosisPolicy:
+    """The screened policy that owns a diagnosis policy's measurement plan, jobs and screening values.
+
+    Never a source of the rule identity: a report's rows must carry ``policy.method`` of the policy itself, which for
+    hypotheses is the outer method (ADR-051).
+    """
+    if isinstance(policy, ExperimentalMaskingHypothesisPolicy):
+        return policy.source_policy
+    require_instance(policy, ExperimentalMaskingDiagnosisPolicy, "diagnosis policy")
+    return policy

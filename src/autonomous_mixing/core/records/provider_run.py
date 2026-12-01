@@ -12,6 +12,37 @@ from autonomous_mixing.core.records.masking_diagnosis import (
 )
 
 
+def _require_runtime_settings(settings: str) -> None:
+    """Canonical JSON object text without credential keys, for every owned runtime binding."""
+    if not isinstance(settings, str):
+        raise ValueError("runtime settings must be canonical JSON text")
+    try:
+        value = json.loads(settings)
+        if not isinstance(value, dict) or canonical_json(value) != settings:
+            raise ValueError("runtime settings must be a canonical JSON object")
+    except (ValueError, TypeError) as error:
+        raise ValueError("invalid runtime settings") from error
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, dict):
+            for key, child in item.items():
+                lower = key.lower()
+                if lower in {
+                    "api_key",
+                    "apikey",
+                    "authorization",
+                    "credentials",
+                    "password",
+                    "secret",
+                    "access_token",
+                } or lower.endswith(("_api_key", "_secret", "_password")):
+                    raise ValueError("credentials must not be stored in runtime settings")
+                pending.append(child)
+        elif isinstance(item, list):
+            pending.extend(item)
+
+
 @dataclass(frozen=True)
 class ProviderRunBinding:
     """No credential, threshold copy, path, SDK type or evaluation input is stored."""
@@ -40,40 +71,14 @@ class DawAgentBinding(ProviderRunBinding):
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        if not isinstance(self.runtime_settings, str):
-            raise ValueError("runtime settings must be canonical JSON text")
-        try:
-            value = json.loads(self.runtime_settings)
-            if not isinstance(value, dict) or canonical_json(value) != self.runtime_settings:
-                raise ValueError("runtime settings must be a canonical JSON object")
-        except (ValueError, TypeError) as error:
-            raise ValueError("invalid runtime settings") from error
-        pending = [value]
-        while pending:
-            item = pending.pop()
-            if isinstance(item, dict):
-                for key, child in item.items():
-                    lower = key.lower()
-                    if lower in {
-                        "api_key",
-                        "apikey",
-                        "authorization",
-                        "credentials",
-                        "password",
-                        "secret",
-                        "access_token",
-                    } or lower.endswith(("_api_key", "_secret", "_password")):
-                        raise ValueError("credentials must not be stored in runtime settings")
-                    pending.append(child)
-            elif isinstance(item, list):
-                pending.extend(item)
+        _require_runtime_settings(self.runtime_settings)
 
 
 @dataclass(frozen=True)
 class HypothesisProviderRunBinding(ProviderRunBinding):
-    """Explicit informational-hypothesis interface binding (ADR-050); no runtime composes it yet.
+    """Explicit informational-hypothesis interface binding (ADR-050) without runtime settings; no runtime composes it.
 
-    ``RunRequest`` refuses it until a reviewed increment does. ``mapping_sha256`` pins the model's band mapping, which the
+    ``RunRequest`` refuses it; only ``DawHypothesisAgentBinding`` is composed (ADR-051). ``mapping_sha256`` pins the model's band mapping, which the
     policy does not hold; the decision evidence source checks it against its coverage context.
     """
 
@@ -88,3 +93,22 @@ class HypothesisProviderRunBinding(ProviderRunBinding):
         digest = self.mapping_sha256
         if not isinstance(digest, str) or len(digest) != 64 or not set(digest) <= set("0123456789abcdef"):
             raise ValueError("mapping_sha256 must be a lowercase SHA-256 hex digest")
+
+
+@dataclass(frozen=True)
+class DawHypothesisAgentBinding(HypothesisProviderRunBinding):
+    """The owned DAW runtime binding for informational hypotheses (ADR-051), with the same local settings rules.
+
+    The type alone identifies the mode. ``diagnosis_policy.method`` is the outer rule whose rows a report must carry;
+    the measurement plan and jobs belong to its source policy (``measurement_policy_of``).
+    """
+
+    runtime_settings: str
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        _require_runtime_settings(self.runtime_settings)
+
+
+# The closed set a run may use, by exact type; a subclass or the generic hypothesis binding is not one of them.
+RUN_BINDINGS = (ProviderRunBinding, DawAgentBinding, DawHypothesisAgentBinding)

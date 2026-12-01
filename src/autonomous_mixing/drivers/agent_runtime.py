@@ -15,7 +15,11 @@ from autonomous_mixing.adapters.audio_io.limits import AudioReadLimits
 from autonomous_mixing.adapters.audio_io.locations import resolve_artifact_location
 from autonomous_mixing.adapters.decision_agent.claude import ClaudeDecisionMaker
 from autonomous_mixing.adapters.decision_agent.config import ClaudeConfig
-from autonomous_mixing.adapters.decision_agent.coverage import MaskingCoverageContext
+from autonomous_mixing.adapters.decision_agent.coverage import (
+    HypothesisCoverageContext,
+    MaskingCoverageContext,
+    mapping_sha256,
+)
 from autonomous_mixing.adapters.decision_agent.prompt import PROMPT, config_from_identity, provider_identity
 from autonomous_mixing.adapters.decision_agent.response import RESPONSE_SCHEMA
 from autonomous_mixing.adapters.decision_agent.transport import ClaudeMessagesTransport
@@ -32,9 +36,9 @@ from autonomous_mixing.adapters.dsp_analysis.masking_preparation import (
 )
 from autonomous_mixing.adapters.dsp_analysis.partitions import LONG_BINS
 from autonomous_mixing.adapters.fl_studio.controller import FlStudioParameterController
-from autonomous_mixing.adapters.fl_studio.journal import SqliteCommandJournal
+from autonomous_mixing.adapters.fl_studio.journal import JournalError, SqliteCommandJournal
 from autonomous_mixing.adapters.fl_studio.transport import WinMMTransport
-from autonomous_mixing.adapters.journal.decision_exchange import SqliteDecisionExchangeStore
+from autonomous_mixing.adapters.journal.decision_exchange import DecisionExchangeStoreError, SqliteDecisionExchangeStore
 from autonomous_mixing.adapters.journal.record_codec import decode, dumps, encode
 from autonomous_mixing.adapters.journal.sqlite_run import RunStoreBusy, RunStoreError, SqliteRunJournal
 from autonomous_mixing.adapters.rendering.export_handoff import FileExportHandoff
@@ -54,7 +58,10 @@ from autonomous_mixing.core.records.masking_diagnosis import (
     EXPERIMENTAL_DIAGNOSIS_METRICS,
     ExperimentalMaskingDiagnosisJob,
     ExperimentalMaskingDiagnosisPolicy,
+    ExperimentalMaskingHypothesisPolicy,
     experimental_diagnosis_method,
+    experimental_hypothesis_method,
+    measurement_policy_of,
 )
 from autonomous_mixing.core.records.masking_measurement import (
     P1_FLOAT64_PROFILE,
@@ -68,7 +75,7 @@ from autonomous_mixing.core.records.objectives import (
     validate_objective_approvals,
 )
 from autonomous_mixing.core.records.observation import AnalysisScope
-from autonomous_mixing.core.records.provider_run import DawAgentBinding
+from autonomous_mixing.core.records.provider_run import DawAgentBinding, DawHypothesisAgentBinding
 from autonomous_mixing.core.records.results import Success
 from autonomous_mixing.core.records.run_report import RunSuspended
 from autonomous_mixing.core.records.verification import MetricSelector
@@ -82,6 +89,10 @@ from autonomous_mixing.drivers.daw_runtime import (
 )
 from autonomous_mixing.drivers.decision_evidence import ConfiguredDecisionEvidenceSource
 from autonomous_mixing.drivers.diagnosis_runtime import ConfiguredDiagnosisSource
+
+OWNED_BINDINGS = (DawAgentBinding, DawHypothesisAgentBinding)  # exact types a recorded run may be reopened with
+SCREENED_MODE, HYPOTHESIS_MODE = "screened", "interaction_hypotheses"
+DIAGNOSIS_MODES = (SCREENED_MODE, HYPOTHESIS_MODE)  # ADR-051: closed; a run's recorded binding type is its mode
 
 
 class RuntimeRefusal(ValueError):
@@ -195,6 +206,25 @@ def _settings(config, run_id, max_evidence_bytes, max_audit_record_bytes, known_
     )
 
 
+def _require_database(path, label):
+    """A recorded run's local database must exist as a database: opening a missing or empty one would create it."""
+    try:
+        with open(path, "rb") as stored:
+            header = stored.read(16)
+    except OSError as error:
+        raise RuntimeRefusal(f"the {label} of the recorded run cannot be read ({type(error).__name__})") from error
+    if header != b"SQLite format 3\x00":
+        raise RuntimeRefusal(f"the {label} of the recorded run is not a usable database")
+
+
+def _coverage(policy):
+    """ADR-048/050: the one coverage context of a frozen policy, from the DSP adapter's own mapping tables."""
+    kind = (
+        HypothesisCoverageContext if isinstance(policy, ExperimentalMaskingHypothesisPolicy) else MaskingCoverageContext
+    )
+    return kind(policy, dist10_long_band_fft_bins(), 2 * (LONG_BINS - 1))
+
+
 class DawAgentRuntime:
     """A context manager owning one prepared run and its stores/adapters. Calling create/open sends nothing.
 
@@ -220,10 +250,17 @@ class DawAgentRuntime:
         provider_transport_factory: Callable | None = None,
         fl_transport_factory: Callable | None = None,
         objective_approvals: tuple[ApprovedObjective, ...] = (),
+        diagnosis_mode: str = SCREENED_MODE,
     ) -> "DawAgentRuntime":
         """``objective_approvals`` (ADR-046) are producer-approved targets: checked, frozen as a content-addressed file
-        whose digest the binding records, recorded once in the trace at the start and reloaded on reopen."""
+        whose digest the binding records, recorded once in the trace at the start and reloaded on reopen.
+
+        ``diagnosis_mode`` (ADR-051) is one of ``DIAGNOSIS_MODES``: the screened rule, or informational interaction
+        hypotheses over the same prepared support, which never justify a diagnosis-based action. It is recorded only as
+        the binding type; ``reopen`` takes no mode."""
         _validate(config, run_id, provider_config, api_key)
+        if not isinstance(diagnosis_mode, str) or diagnosis_mode not in DIAGNOSIS_MODES:
+            raise ValueError(f"diagnosis mode must be one of {DIAGNOSIS_MODES}")
         approvals = tuple(objective_approvals)
         require_instance(preparation, MaskingPreparationRequest, "preparation")
         if preparation.experimental_policy is None:
@@ -290,7 +327,13 @@ class DawAgentRuntime:
             d not in request.analysis_definitions for d in diagnostics
         ):
             raise ValueError("request must include the exact prepared diagnosis definitions and specification")
-        binding = DawAgentBinding(provider_identity(provider_config), PROMPT, RESPONSE_SCHEMA, policy, settings)
+        interface = (provider_identity(provider_config), PROMPT, RESPONSE_SCHEMA)
+        if diagnosis_mode == HYPOTHESIS_MODE:
+            hypotheses = ExperimentalMaskingHypothesisPolicy(experimental_hypothesis_method(policy), policy)
+            mapping = mapping_sha256(_coverage(hypotheses))
+            binding = DawHypothesisAgentBinding(*interface, hypotheses, mapping, settings)
+        else:
+            binding = DawAgentBinding(*interface, policy, settings)
         request = replace(request, provider_binding=binding)
         if plan.prepared.profile != preparation.profile:
             raise ValueError("the prepared P1 ingress profile differs from the preparation request")
@@ -390,8 +433,11 @@ class DawAgentRuntime:
         the stored run, not the caller, decides the provider settings; an explicit one must match it exactly."""
         _validate(config, run_id, provider_config, api_key, recorded_provider=True)
         clock, identities = clock or SystemClock(), identities or UuidIdentitySource()
+        store = config.store_path(run_id.value)
+        if store.exists():  # a missing store keeps the store's own message below
+            _require_database(store, "run store")
         try:
-            journal = SqliteRunJournal.open(config.store_path(run_id.value), run_id=run_id)
+            journal = SqliteRunJournal.open(store, run_id=run_id)
         except RunStoreBusy as error:
             raise RuntimeRefusal(f"run {run_id.value} is in use by another process") from error
         except RunStoreError as error:
@@ -401,7 +447,7 @@ class DawAgentRuntime:
             if not isinstance(snapshot, Success) or not snapshot.value.events:
                 raise RuntimeRefusal("an unstarted/unavailable run is not resumable")
             request = snapshot.value.events[0].payload
-            if not isinstance(request, RunRequest) or not isinstance(request.provider_binding, DawAgentBinding):
+            if not isinstance(request, RunRequest) or type(request.provider_binding) not in OWNED_BINDINGS:
                 raise RuntimeRefusal("run has no owned runtime configuration")
             # The stored run's recorded DAW profile must be the one this tool configuration selects (plan 2026-11-26);
             # refused before any provider or MIDI transport is constructed. Schema-1 configurations keep meaning the
@@ -415,23 +461,30 @@ class DawAgentRuntime:
                 except ValueError as error:
                     raise RuntimeRefusal(f"recorded provider identity is not supported: {error}") from error
             local = json.loads(binding.runtime_settings)
-            expected = _settings(
-                config,
-                run_id,
-                local["max_evidence_bytes"],
-                local["max_audit_record_bytes"],
-                frozenset(VersionRef(*m) for m in local["known_alignments"]),
-                local.get("objective_approvals_sha256"),
-            )
+            try:
+                expected = _settings(
+                    config,
+                    run_id,
+                    local["max_evidence_bytes"],
+                    local["max_audit_record_bytes"],
+                    frozenset(VersionRef(*m) for m in local["known_alignments"]),
+                    local.get("objective_approvals_sha256"),
+                )
+            except (KeyError, TypeError, ValueError) as error:  # the type only: settings hold local paths
+                raise RuntimeRefusal(f"the recorded runtime settings are unusable ({type(error).__name__})") from error
             if expected != binding.runtime_settings or (binding.provider, binding.prompt, binding.response_schema) != (
                 provider_identity(provider_config),
                 PROMPT,
                 RESPONSE_SCHEMA,
             ):
                 raise RuntimeRefusal("runtime/provider configuration drifted from the recorded run")
+            if isinstance(binding, DawHypothesisAgentBinding) and binding.mapping_sha256 != mapping_sha256(
+                _coverage(binding.diagnosis_policy)
+            ):
+                raise RuntimeRefusal("the model's band mapping differs from the recorded run's mapping digest")
             directory = config.run_store_dir / (run_id.value + ".runtime")
             objectives = _frozen_objectives(directory, local.get("objective_approvals_sha256"), snapshot.value, request)
-            instance = cls._assemble(
+            return cls._assemble(
                 config,
                 request,
                 directory,
@@ -444,24 +497,26 @@ class DawAgentRuntime:
                 create=False,
                 journal=journal,
                 objectives=objectives,
+                recorded=snapshot.value,
             )
         except BaseException:
             journal.close()
             raise
-        try:
-            problem = instance.evidence.verify_run(snapshot.value)
-            if problem is not None:
-                raise RuntimeRefusal(f"stored evidence cannot be verified: {problem}")
-            suspended = reopen_daw_run(
-                instance.journal, instance.controller, identities=identities, clock=clock, record_interruption=False
-            )
-            if not isinstance(suspended, RunSuspended):
-                raise RuntimeRefusal(f"run is not resumable: {suspended.code.value}: {suspended.explanation}")
-            instance.suspended = suspended
-            return instance
-        except BaseException:
-            instance.close()
-            raise
+
+    def _require_evidence(self, recorded):
+        """The whole stored trace against the audit, plan and raw evidence; read-only, before the FL journal opens."""
+        problem = self.evidence.verify_run(recorded)
+        if problem is not None:
+            raise RuntimeRefusal(f"stored evidence cannot be verified: {problem}")
+
+    def _recorded_suspension(self):
+        """The recorded suspension the stored run and FL journal allow; no external transport exists yet."""
+        suspended = reopen_daw_run(
+            self.journal, self.controller, identities=self.identities, clock=self.clock, record_interruption=False
+        )
+        if not isinstance(suspended, RunSuspended):
+            raise RuntimeRefusal(f"run is not resumable: {suspended.code.value}: {suspended.explanation}")
+        return suspended
 
     @classmethod
     def _assemble(
@@ -479,6 +534,7 @@ class DawAgentRuntime:
         create,
         journal=None,
         objectives=(),
+        recorded=None,
     ):
         stack = ExitStack()
         try:
@@ -489,7 +545,7 @@ class DawAgentRuntime:
             self.objectives = tuple(objectives)
             settings = json.loads(request.provider_binding.runtime_settings)
             policy = request.provider_binding.diagnosis_policy
-            plan = policy.measurement_plan
+            plan = measurement_policy_of(policy).measurement_plan
             try:
                 stored = load_prepared_plan(directory / "plans", plan.prepared_digest)
             except (PreparationStoreError, OSError) as error:  # never regenerated in its place
@@ -500,11 +556,18 @@ class DawAgentRuntime:
                 config.store_path(request.run_id.value), request.run_id, AcceptedReference(request.initial_state, 0)
             )
             stack.callback(self.journal.close)
-            self.audit = (SqliteDecisionExchangeStore.create if create else SqliteDecisionExchangeStore.open)(
-                directory / "decisions.sqlite",
-                run_id=request.run_id,
-                max_record_bytes=settings["max_audit_record_bytes"],
-            )
+            exchanges = directory / "decisions.sqlite"
+            if not create:
+                _require_database(exchanges, "decision audit")
+                _require_database(config.fl_journal, "FL command journal")
+            try:
+                self.audit = (SqliteDecisionExchangeStore.create if create else SqliteDecisionExchangeStore.open)(
+                    exchanges, run_id=request.run_id, max_record_bytes=settings["max_audit_record_bytes"]
+                )
+            except DecisionExchangeStoreError as error:
+                if create:
+                    raise
+                raise RuntimeRefusal(f"the decision audit of the recorded run is unusable: {error}") from error
             stack.callback(self.audit.close)
             read = dict(max_file_bytes=config.max_file_bytes, max_decoded_bytes=config.max_decoded_bytes)
             roots = dict(config.roots)
@@ -526,7 +589,7 @@ class DawAgentRuntime:
             )
             self.diagnosis = ConfiguredDiagnosisSource(policy=policy, identities=identities)
             # ADR-048: one context from the frozen policy, for the request and for its provenance check
-            coverage = MaskingCoverageContext(policy, dist10_long_band_fft_bins(), 2 * (LONG_BINS - 1))
+            coverage = _coverage(policy)
             self.evidence = ConfiguredDecisionEvidenceSource(
                 binding=request.provider_binding,
                 config=provider_config,
@@ -535,7 +598,14 @@ class DawAgentRuntime:
                 coverage=coverage,
             )
             self.inspector = FileStateIntegrityInspector(roots, **read)
-            self.fl_journal = SqliteCommandJournal(config.fl_journal, session_key=config.session_key)
+            if not create:
+                self._require_evidence(recorded)
+            try:
+                self.fl_journal = SqliteCommandJournal(config.fl_journal, session_key=config.session_key)
+            except JournalError as error:
+                if create:
+                    raise
+                raise RuntimeRefusal(f"the FL command journal of the recorded run is unusable: {error}") from error
             stack.callback(self.fl_journal.close)
             factory = (
                 (lambda: fl_transport_factory(self.fl_journal))
@@ -550,6 +620,8 @@ class DawAgentRuntime:
                 clock=lambda: clock.read().monotonic_seconds,
                 next_inspect_id=lambda: "inspect_" + identities.next_token(),
             )
+            if not create:  # ADR-051: verified above and classified here, before any provider transport exists
+                self.suspended = self._recorded_suspension()
             transport = (provider_transport_factory or (lambda cfg, key: ClaudeMessagesTransport(cfg, api_key=key)))(
                 provider_config, api_key
             )

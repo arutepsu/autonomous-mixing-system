@@ -242,7 +242,13 @@ ALLOWED_RECORD_IMPORTS = {
 
 # G9: the complete public inventory, owner module -> public names (type aliases included).
 INVENTORY = {
-    "provider_run": ("ProviderRunBinding", "DawAgentBinding", "HypothesisProviderRunBinding"),
+    "provider_run": (
+        "ProviderRunBinding",
+        "DawAgentBinding",
+        "HypothesisProviderRunBinding",
+        "DawHypothesisAgentBinding",
+        "RUN_BINDINGS",
+    ),
     "decision_evidence": ("DecisionEvidenceVerified", "DecisionEvidenceRejected"),
     "masking_diagnosis": (
         "READINESS_METRICS",
@@ -259,6 +265,7 @@ INVENTORY = {
         "EXPERIMENTAL_HYPOTHESIS_METHOD_VERSION",
         "experimental_hypothesis_method",
         "ExperimentalMaskingHypothesisPolicy",
+        "measurement_policy_of",
     ),
     "daw_binding": ("DawFaderReading", "DawTrackBinding"),  # moved from daw (ADR-035)
     "daw": ("DawTrackState", "DawGainResolution"),

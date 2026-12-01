@@ -22,8 +22,8 @@ class ConfiguredDiagnosisSource:
     The policy is explicit: a legacy ``MaskingDiagnosisPolicy`` dispatches to the readiness rule (always INCOMPLETE, no
     candidates); an ``ExperimentalMaskingDiagnosisPolicy`` to the experimental fixed-support rule (uncalibrated
     hypotheses or honest incomplete coverage). Dispatch is by policy type only, never by metric names, and no policy
-    is loaded automatically. An explicit ExperimentalMaskingHypothesisPolicy selects only the offline provisional
-    prototype, not a production provider binding. Results are validated against the actual request; coverage and candidate IDs may not be
+    is loaded automatically. An explicit ExperimentalMaskingHypothesisPolicy selects the informational
+    hypothesis rule (ADR-049/051), never an action basis. Results are validated against the actual request; coverage and candidate IDs may not be
     reused or collide with each other across this instance's calls. Programming/configuration errors propagate rather
     than becoming outages.
     """
