@@ -511,6 +511,7 @@ INVENTORY = {
         "ActionJustification",  # increment 2E
         "ProposeAction",
         "ProposeObjectiveAction",  # ADR-046
+        "ProposeExploratoryAction",  # ADR-052
         "ACTION_PROPOSALS",  # ADR-046
         "NoChange",  # increment 2E
         "AbstentionReason",
@@ -527,6 +528,7 @@ INVENTORY = {
         "EvidenceBlocked",
         "ObjectiveGateCode",  # ADR-046
         "ObjectiveNotEstablished",  # ADR-046
+        "ExploratoryBlocked",  # ADR-052
         "ReadyForAdmission",
         "DecisionGateResult",
     ),
@@ -614,6 +616,7 @@ INVENTORY = {
         "AbsoluteGuard",
         "DeltaGuard",
         "AcceptanceCriteria",
+        "ExploratoryCriteria",
         "AssessmentMode",
         "CheckStatus",
         "Verdict",
@@ -690,6 +693,7 @@ INVENTORY = {
         "RunConfiguration",
         "RunState",
         "RunOutcome",
+        "VERIFIED_OUTCOMES",
         "FinalProjectState",
         "RunRecord",
         "AttemptDisposition",

@@ -85,11 +85,12 @@ from autonomous_mixing.core.records.invariants import require_instance
 from autonomous_mixing.core.records.masking_diagnosis import EXPERIMENTAL_HYPOTHESIS_METHOD_NAME
 from autonomous_mixing.core.records.objectives import ObjectiveEvidence
 from autonomous_mixing.core.records.observation import AnalysisScope, MeasuredScalar, Observation
-from autonomous_mixing.core.records.verification import AbsoluteGuard, CheckStatus, DeltaGuard
+from autonomous_mixing.core.records.verification import AbsoluteGuard, CheckStatus, DeltaGuard, ExploratoryCriteria
 
-PACKET_SCHEMA = VersionRef("autonomous_mixing.decision_packet", "5")
+PACKET_SCHEMA = VersionRef("autonomous_mixing.decision_packet", "6")
 PROPOSAL_BASIS = "supplied_problem_candidate"  # ADR-045 policy A
 OBJECTIVE_BASIS = "approved_objective"  # ADR-046, only for a run with producer approvals
+EXPLORATORY_BASIS = "explicit_exploratory_run"  # ADR-052, only for a run with exploratory criteria
 ALIAS_STRATEGY = VersionRef("autonomous_mixing.alias.sha256_run_scoped", "1")
 _PREFIX = {
     AliasKind.TRACK: "trk",
@@ -134,11 +135,21 @@ SEMANTICS = {
         "has no evidence_refs field at all"
     ),
     "interaction_hypotheses": (
-        "provisional model interaction, not a fault diagnosis, not an action basis and not proven audible masking. "
+        "provisional model interaction, not a fault diagnosis, not by itself an action basis and not proven audible masking. "
         "It establishes no wrong track level, gain direction or correction size. You may reject it, keep the state "
         "or abstain. An approved objective is an independent engineering basis, never confirmation of a hypothesis. "
         "Hypothesis strength is not confidence, severity or a probability. insufficient_evidence false means only that "
         "the method's own predicates hold; it does not mean that the evidence is sufficient for acting"
+    ),
+    "exploratory": (
+        "propose_exploratory_action is a reversible gain trial that you judge worth trying for the producer's intent, "
+        "offered only in an explicitly exploratory run. It may rest on uncertain measurements, in either direction, with "
+        "no minimum change; it is not a diagnosed problem and needs no approved objective, hypothesis or problem "
+        "candidate. Cite at least one available current observation and state expected effects, uncertainty and "
+        "assumptions in the justification, which is a recorded explanation, not proof. no proposal is required: no_change "
+        "and abstain are normal. The run has no target: after the fresh export the declared guards decide only whether "
+        "the candidate is technically retained, which does not show that the mix improved. Advertised bounds, protected "
+        "tracks and budgets still apply and nothing is clamped"
     ),
     "problem_candidates": (
         "diagnosed problems reported by the diagnosis stage with their evidence statement; they are not actions, "
@@ -170,7 +181,8 @@ SEMANTICS = {
         "propose_action is available only when its listed basis exists: at least one supplied problem candidate and "
         "at least one advertised gain control. propose_objective_action is available only for an unmet approved "
         "objective whose track has an advertised gain control; the two options are independent of each other, and "
-        "availability is not a recommendation. execution_limits lists exhausted execution budgets: it does not change "
+        "availability is not a recommendation. propose_exploratory_action is available only in an explicitly exploratory "
+        "run with an available current observation and an advertised gain control. execution_limits lists exhausted execution budgets: it does not change "
         "which options are available. A proposal is "
         "still a valid record, but the budget safeguard would refuse it before any change is applied, so nothing "
         "would be executed in this run. no_change and abstain are always available, normal, recorded outcomes; they "
@@ -434,8 +446,9 @@ _ABSTENTION_MEANINGS = {
     "insufficient_evidence": "the supplied evidence does not support any proposal or a decision to keep the state",
     "missing_context": "producer context is missing; requested_context must name at least one question",
     "conflicting_constraints": "producer constraints, guards or bounds cannot all be respected by any proposal",
-    "no_justified_action": "neither a supplied problem candidate nor an unmet approved objective justifies an available "
-    "action",
+    "no_justified_action": "no available proposal is justified: neither a supplied problem candidate nor an unmet approved "
+    "objective justifies an action and, where propose_exploratory_action is available, you judge no reversible trial "
+    "worth trying; availability does not require a proposal",
 }
 
 
@@ -516,14 +529,29 @@ def _decision_options(situation: Situation, objectives=(), documents=()) -> dict
             exhausted.append("no_remaining_daw_writes")
     elif limits.max_render_calls - usage.render_calls <= 0:
         exhausted.append("no_remaining_render_calls")
+    exploring = isinstance(situation.criteria, ExploratoryCriteria)
+    untried = [] if exploring else ["not_an_exploratory_run"]
+    if exploring and all(not isinstance(o.result, MeasuredScalar) for o in situation.observations):
+        untried.append("no_available_observation")
+    if exploring and not situation.capabilities.gain_actions:
+        untried.append("no_advertised_gain_control")
     return {
-        "proposal_bases": [PROPOSAL_BASIS, *([OBJECTIVE_BASIS] if objectives else [])],
+        "proposal_bases": [
+            PROPOSAL_BASIS,
+            *([OBJECTIVE_BASIS] if objectives else []),
+            *([EXPLORATORY_BASIS] if exploring else []),
+        ],
         "propose_action": {
             "available": not unavailable,
             "unavailable_because": unavailable,
             "execution_limits": exhausted,
         },
         "propose_objective_action": _objective_option(situation, objectives, list(documents), exhausted),
+        "propose_exploratory_action": {
+            "available": not untried,
+            "unavailable_because": untried,
+            "execution_limits": exhausted,
+        },
         "no_change": {"available": True},
         "abstain": {"available": True, "reasons": _ABSTENTION_MEANINGS},
     }

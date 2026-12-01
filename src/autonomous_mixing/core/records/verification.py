@@ -136,6 +136,28 @@ class AcceptanceCriteria:
             seen.add(condition.condition_id)
 
 
+@dataclass(frozen=True)
+class ExploratoryCriteria(AcceptanceCriteria):
+    """Guard-only criteria: this type declares a run whose trials are verified technically, not musically (ADR-052).
+
+    The fields are those of ``AcceptanceCriteria``; targets and improvements are explicitly empty and at least one
+    technical guard is required. Passing guards permit technical retention of a candidate and say nothing about the mix.
+    """
+
+    def __post_init__(self) -> None:
+        require_instance(self.criteria_id, CriteriaId, "ExploratoryCriteria.criteria_id")
+        require_text(self.version, "ExploratoryCriteria.version")
+        for name in ("targets", "improvements"):
+            if getattr(self, name) != ():
+                raise ValueError(f"ExploratoryCriteria.{name} must be empty: exploratory criteria are guard-only")
+        require_tuple_of(self.guards, object, "ExploratoryCriteria.guards", nonempty=True, distinct=False)
+        for guard in self.guards:
+            require_instance(guard, (AbsoluteGuard, DeltaGuard), "ExploratoryCriteria.guards element")
+        ids = [guard.condition_id for guard in self.guards]
+        if len(set(ids)) != len(ids):
+            raise ValueError("duplicate condition ID in exploratory criteria")
+
+
 class AssessmentMode(Enum):
     INITIAL = "initial"
     ATTEMPT = "attempt"
@@ -158,6 +180,7 @@ class TargetStatus(Enum):
     SATISFIED = "satisfied"
     UNMET = "unmet"
     UNKNOWN = "unknown"
+    NOT_CONFIGURED = "not_configured"  # ADR-052: exploratory criteria have no target, neither satisfied nor unmet
 
 
 @dataclass(frozen=True)
@@ -212,7 +235,7 @@ class VerificationResult:
             if CheckStatus.UNAVAILABLE in statuses:
                 raise ValueError("ACCEPTED result cannot contain UNAVAILABLE checks")
             if self.mode is AssessmentMode.INITIAL:
-                if self.target_status is not TargetStatus.SATISFIED:
+                if self.target_status not in (TargetStatus.SATISFIED, TargetStatus.NOT_CONFIGURED):
                     raise ValueError("ACCEPTED INITIAL assessment requires SATISFIED target status")
                 # Every INITIAL check is a passing target/absolute guard or NOT_APPLICABLE, whatever its category.
                 if CheckStatus.FAIL in statuses:

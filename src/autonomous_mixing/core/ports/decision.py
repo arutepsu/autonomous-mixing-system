@@ -9,6 +9,7 @@ from autonomous_mixing.core.records.decision import (
     Decision,
     DecisionResponse,
     ProposeAction,
+    ProposeExploratoryAction,
     ProposeObjectiveAction,
     Situation,
 )
@@ -22,6 +23,7 @@ from autonomous_mixing.core.records.objectives import (
 from autonomous_mixing.core.records.observation import Observation
 from autonomous_mixing.core.records.project import ProjectSnapshot
 from autonomous_mixing.core.records.results import PortResult
+from autonomous_mixing.core.records.verification import ExploratoryCriteria
 
 
 class DecisionMaker(Protocol):
@@ -79,6 +81,8 @@ def _validate_structure(request: Situation, response: DecisionResponse) -> None:
             f"decision controller {decision.controller.name}@{decision.controller.version} does not match "
             f"the requested controller {request.controller.name}@{request.controller.version}"
         )
+    if isinstance(decision.outcome, ProposeExploratoryAction) and not isinstance(request.criteria, ExploratoryCriteria):
+        raise ValueError("an exploratory proposal needs a run with exploratory criteria")
     if isinstance(decision.outcome, ProposeAction):
         candidates = {candidate.candidate_id: candidate for candidate in request.diagnosis.candidates}
         unknown = [str(c) for c in decision.outcome.candidate_ids if c not in candidates]

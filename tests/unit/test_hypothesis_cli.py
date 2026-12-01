@@ -309,4 +309,4 @@ def test_the_start_help_names_the_accepted_run_file_schemas(capsys):
     with pytest.raises(SystemExit):
         main(["daw", "start", "--help"])
     text = " ".join(capsys.readouterr().out.split())
-    assert "schemas 1 to 3" in text and "--diagnosis-mode" not in text
+    assert "schemas 1 to 4" in text and "--diagnosis-mode" not in text

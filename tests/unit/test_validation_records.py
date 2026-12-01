@@ -136,7 +136,7 @@ def test_new_identifiers_are_distinct_kinds():
         (AssessmentMode, {"INITIAL", "ATTEMPT"}),
         (CheckStatus, {"PASS", "FAIL", "UNAVAILABLE", "NOT_APPLICABLE"}),
         (Verdict, {"ACCEPTED", "REJECTED", "INCONCLUSIVE"}),
-        (TargetStatus, {"SATISFIED", "UNMET", "UNKNOWN"}),
+        (TargetStatus, {"SATISFIED", "UNMET", "UNKNOWN", "NOT_CONFIGURED"}),
     ],
 )
 def test_enums_have_exactly_the_specified_members(enum, names):

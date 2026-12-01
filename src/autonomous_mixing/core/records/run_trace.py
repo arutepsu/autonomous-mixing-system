@@ -82,6 +82,7 @@ from autonomous_mixing.core.records.decision_evidence import DecisionEvidenceRej
 from autonomous_mixing.core.records.decision_gate import (
     DeclineAction,
     EvidenceBlocked,
+    ExploratoryBlocked,
     InvalidResponse,
     KeepState,
     ObjectiveNotEstablished,
@@ -103,7 +104,13 @@ from autonomous_mixing.core.records.objectives import ObjectiveApprovalSet
 from autonomous_mixing.core.records.reconciliation import ReconciliationResult
 from autonomous_mixing.core.records.rendering import RenderedCandidate, RenderFailure
 from autonomous_mixing.core.records.results import PortFailure
-from autonomous_mixing.core.records.run import CorrectionAttempt, FinalProjectState, RunOutcome, RunRecord, RunState
+from autonomous_mixing.core.records.run import (
+    VERIFIED_OUTCOMES,
+    CorrectionAttempt,
+    FinalProjectState,
+    RunRecord,
+    RunState,
+)
 from autonomous_mixing.core.records.run_restart import (
     DawLatestAnchorQuery,
     DawLatestState,
@@ -380,8 +387,8 @@ class TerminalSnapshot:
                 raise ValueError("UNKNOWN final state cannot carry a verified reference")
         elif self.verified is None:
             raise ValueError("known final state requires a verified reference")
-        if self.run.outcome is RunOutcome.SUCCEEDED and self.verified is None:
-            raise ValueError("SUCCEEDED requires a verified reference")
+        if self.run.outcome in VERIFIED_OUTCOMES and self.verified is None:
+            raise ValueError(f"{self.run.outcome.name} requires a verified reference")
         if self.verified is not None:
             if self.run.final_project_state is FinalProjectState.UNCHANGED and self.verified.sequence != 0:
                 raise ValueError("UNCHANGED cannot conceal committed accepted edits")
@@ -447,6 +454,8 @@ RunTracePayload = (
     # ADR-046: the run's producer-approved objectives and a not-established objective-driven proposal
     | ObjectiveApprovalSet
     | ObjectiveNotEstablished
+    # ADR-052: an exploratory proposal none of whose cited measurements is available
+    | ExploratoryBlocked
 )
 
 

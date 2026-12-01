@@ -40,7 +40,9 @@ from autonomous_mixing.core.records.daw_export import (
     daw_control_tracks,
     daw_identical_control_tracks,
 )
+from autonomous_mixing.core.records.decision import ProposeExploratoryAction, ProposeObjectiveAction
 from autonomous_mixing.core.records.decision_evidence import DecisionEvidenceRejected, DecisionEvidenceVerified
+from autonomous_mixing.core.records.decision_gate import ObjectiveNotEstablished, ReadyForAdmission
 from autonomous_mixing.core.records.identifiers import RunId, VersionRef
 from autonomous_mixing.core.records.invariants import require_instance
 from autonomous_mixing.core.records.masking_diagnosis import measurement_policy_of
@@ -51,6 +53,7 @@ from autonomous_mixing.core.records.run_report import RunReport, RunSuspended
 from autonomous_mixing.core.records.run_restart import DawRestartFacts, OperatorRecoveryView
 from autonomous_mixing.core.records.run_trace import DispatchIntent, TraceAppended
 from autonomous_mixing.core.records.termination import TerminationReason
+from autonomous_mixing.core.records.verification import ExploratoryCriteria
 from autonomous_mixing.drivers.daw_runtime import (
     HYPOTHESIS_MODE,
     SCREENED_MODE,
@@ -686,6 +689,8 @@ def _keyword(report: RunReport) -> str:
     reason = run.termination_reason
     if reason is TerminationReason.CANDIDATE_CRITERIA_MET:
         return "ACCEPTED: the latest candidate met the declared criteria"
+    if reason is TerminationReason.EXPLORATORY_CANDIDATE_RETAINED:
+        return "TECHNICALLY ACCEPTED: technically accepted exploratory candidate"
     if reason is TerminationReason.INITIAL_CRITERIA_MET:
         return "NO CHANGE NEEDED: the initial state already met the declared criteria"
     label = {RunOutcome.ABSTAINED: "ABSTAINED", RunOutcome.LIMIT_REACHED: "LIMIT REACHED",
@@ -752,16 +757,31 @@ _HYPOTHESIS_LABEL = (
 )
 
 
+# ADR-052: in an exploratory run a hypothesis may inform a trial, so only what it cannot do is stated
+_WEIGHED_HYPOTHESIS_LABEL = (
+    "  interaction hypotheses in this run are informational: not diagnosed faults and not by themselves an action basis"
+)
+_EXPLORATORY_LABEL = (
+    "  exploratory gain trial: a reversible change judged worth trying; not a diagnosed fault, not an approved objective "
+    "and not evidence of an improved mix"
+)
+
+
 def _labels(result) -> list[str]:
-    """The run's fixed labels, from its recorded binding and trace only (ADR-046, ADR-051)."""
+    """The run's fixed labels, from its recorded binding, criteria and trace only (ADR-046, ADR-051, ADR-052)."""
     hypotheses = isinstance(result.request.provider_binding, HypothesisProviderRunBinding)
-    return ([_HYPOTHESIS_LABEL] if hypotheses else []) + ([_OBJECTIVE_LABEL] if _objective_driven(result) else [])
+    exploratory = isinstance(result.request.configuration.criteria, ExploratoryCriteria)
+    lines = [_WEIGHED_HYPOTHESIS_LABEL if exploratory else _HYPOTHESIS_LABEL] if hypotheses else []
+    if _objective_driven(result):
+        lines.append(_OBJECTIVE_LABEL)
+    if any(isinstance(e.payload, ReadyForAdmission) and isinstance(e.payload.decision.outcome, ProposeExploratoryAction)
+           for e in result.trace.events):  # fmt: skip
+        lines.append(_EXPLORATORY_LABEL)
+    return lines
 
 
 def _objective_driven(result) -> bool:
     """ADR-046: whether the recorded trace routed an objective-driven proposal (admitted or not established)."""
-    from autonomous_mixing.core.records.decision import ProposeObjectiveAction
-    from autonomous_mixing.core.records.decision_gate import ObjectiveNotEstablished, ReadyForAdmission
 
     return any(isinstance(e.payload, (ReadyForAdmission, ObjectiveNotEstablished))
                and isinstance(e.payload.decision.outcome, ProposeObjectiveAction) for e in result.trace.events)  # fmt: skip

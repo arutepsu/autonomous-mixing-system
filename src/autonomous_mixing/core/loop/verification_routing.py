@@ -26,6 +26,9 @@ def route_verification(result: VerificationResult, criteria: AcceptanceCriteria)
     FINISH_INITIAL_INCONCLUSIVE. ATTEMPT: ACCEPTED with SATISFIED targets -> COMMIT_THEN_FINISH, with UNMET
     targets -> COMMIT_THEN_ITERATE; REJECTED -> RESTORE_THEN_CONSIDER_ITERATION; INCONCLUSIVE ->
     RECONCILE_THEN_FINISH_INCONCLUSIVE.
+
+    Exploratory criteria (ADR-052) have no target to meet: INITIAL ACCEPTED -> CHECK_BASELINE_READINESS (never an initial
+    success) and INITIAL REJECTED -> FINISH_INITIAL_GUARD_FAILED; ATTEMPT ACCEPTED -> COMMIT_THEN_FINISH.
     """
     require_instance(result, VerificationResult, "result")
     require_instance(criteria, AcceptanceCriteria, "criteria")
@@ -33,14 +36,18 @@ def route_verification(result: VerificationResult, criteria: AcceptanceCriteria)
 
     match result.mode, result.verdict:
         case AssessmentMode.INITIAL, Verdict.ACCEPTED:
+            if result.target_status is TargetStatus.NOT_CONFIGURED:
+                return VerificationRoute.CHECK_BASELINE_READINESS
             return VerificationRoute.FINISH_INITIAL_SUCCESS  # VerificationResult requires SATISFIED here
         case AssessmentMode.INITIAL, Verdict.REJECTED:
+            if result.target_status is TargetStatus.NOT_CONFIGURED:
+                return VerificationRoute.FINISH_INITIAL_GUARD_FAILED
             return VerificationRoute.CHECK_BASELINE_READINESS
         case AssessmentMode.INITIAL, Verdict.INCONCLUSIVE:
             return VerificationRoute.FINISH_INITIAL_INCONCLUSIVE
         case AssessmentMode.ATTEMPT, Verdict.ACCEPTED:
             match result.target_status:
-                case TargetStatus.SATISFIED:
+                case TargetStatus.SATISFIED | TargetStatus.NOT_CONFIGURED:
                     return VerificationRoute.COMMIT_THEN_FINISH
                 case TargetStatus.UNMET:
                     return VerificationRoute.COMMIT_THEN_ITERATE

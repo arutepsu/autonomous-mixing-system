@@ -48,6 +48,7 @@ from autonomous_mixing.core.records.decision_exchange import call_key_of
 from autonomous_mixing.core.records.decision_gate import (
     DeclineAction,
     EvidenceBlocked,
+    ExploratoryBlocked,
     InvalidResponse,
     KeepState,
     ObjectiveNotEstablished,
@@ -495,6 +496,24 @@ def evaluate_decision(
                     f"objective-driven proposal not established ({route.code.value}): {route.explanation}",
                 )
             return (progress, feedback_stop_6)
+        case ExploratoryBlocked():
+            explanation = "no observation cited by the exploratory proposal is available"
+            outcome = _rejection(
+                decision.outcome.action, attempt_id, FeedbackStage.EVIDENCE_GATE, "insufficient_evidence", explanation
+            )
+            progress, feedback_stop_7 = add_feedback(
+                progress,
+                call_id,
+                state,
+                outcome,
+                decision_id=did,
+                identities=identities,
+                journal=journal,
+                on_progress=on_progress,
+            )
+            if not feedback_stop_7:
+                feedback_stop_7 = (TerminationReason.INSUFFICIENT_EVIDENCE, explanation)
+            return (progress, feedback_stop_7)
         case ReadyForAdmission():
             progress, act_result = act(
                 progress,

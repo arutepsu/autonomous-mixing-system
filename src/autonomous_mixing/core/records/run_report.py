@@ -6,7 +6,7 @@ from autonomous_mixing.core.records.acceptance import AcceptedReference
 from autonomous_mixing.core.records.coordinator_runtime import ClockReading, RunRequest
 from autonomous_mixing.core.records.daw_correction import DawCorrectionSuspended
 from autonomous_mixing.core.records.invariants import require_instance, require_tuple_of
-from autonomous_mixing.core.records.run import RunOutcome, RunRecord, RunState
+from autonomous_mixing.core.records.run import VERIFIED_OUTCOMES, RunOutcome, RunRecord, RunState
 from autonomous_mixing.core.records.run_trace import (
     RunJournalSnapshot,
     RunTraceEvent,
@@ -123,10 +123,10 @@ class RunReport:
         if after.elapsed_seconds < before.elapsed_seconds:
             raise ValueError("completion elapsed time cannot precede the terminal checkpoint")
         if (
-            self.final_run.outcome is RunOutcome.SUCCEEDED
+            self.final_run.outcome in VERIFIED_OUTCOMES
             and after.elapsed_seconds >= self.request.configuration.budget_limits.max_elapsed_seconds
         ):
-            raise ValueError("SUCCEEDED cannot be claimed at or beyond the elapsed limit")
+            raise ValueError(f"{self.final_run.outcome.name} cannot be claimed at or beyond the elapsed limit")
 
     def _validate_finalization(self) -> None:
         terminal = self.terminal_event.payload

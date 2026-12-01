@@ -111,11 +111,16 @@ class RunOutcome(Enum):
     LIMIT_REACHED = "limit_reached"
     FAILED = "failed"
     CANCELLED = "cancelled"
+    TECHNICALLY_ACCEPTED = "technically_accepted"  # ADR-052: operational checks passed; no musical success is claimed
 
+
+# Both end with a retained state whose integrity is verified; only SUCCEEDED means that declared targets were met.
+VERIFIED_OUTCOMES = (RunOutcome.SUCCEEDED, RunOutcome.TECHNICALLY_ACCEPTED)
 
 _REASON_OUTCOMES = {
     TerminationReason.INITIAL_CRITERIA_MET: RunOutcome.SUCCEEDED,
     TerminationReason.CANDIDATE_CRITERIA_MET: RunOutcome.SUCCEEDED,
+    TerminationReason.EXPLORATORY_CANDIDATE_RETAINED: RunOutcome.TECHNICALLY_ACCEPTED,
     TerminationReason.NO_CHANGE_PROPOSED: RunOutcome.ABSTAINED,
     TerminationReason.INSUFFICIENT_EVIDENCE: RunOutcome.ABSTAINED,
     TerminationReason.MISSING_CONTEXT: RunOutcome.ABSTAINED,
@@ -134,6 +139,7 @@ _REASON_OUTCOMES = {
             TerminationReason.INITIAL_ANALYSIS_FAILED,
             TerminationReason.INITIAL_ASSESSMENT_INCONCLUSIVE,
             TerminationReason.REQUIRED_BASELINE_UNAVAILABLE,
+            TerminationReason.INITIAL_GUARD_FAILED,
             TerminationReason.DIAGNOSIS_FAILED,
             TerminationReason.DECISION_FAILED,
             TerminationReason.INVALID_DECISION_RESPONSE,
@@ -202,8 +208,8 @@ class RunRecord:
             require_text(self.termination_explanation, "RunRecord.termination_explanation")
             if _REASON_OUTCOMES[self.termination_reason] is not self.outcome:
                 raise ValueError("RunRecord termination reason does not belong to its outcome")
-            if self.outcome is RunOutcome.SUCCEEDED and self.final_project_state is FinalProjectState.UNKNOWN:
-                raise ValueError("SUCCEEDED run cannot have UNKNOWN final project state")
+            if self.outcome in VERIFIED_OUTCOMES and self.final_project_state is FinalProjectState.UNKNOWN:
+                raise ValueError(f"{self.outcome.name} run cannot have UNKNOWN final project state")
         elif (self.outcome, self.final_project_state, self.termination_reason, self.termination_explanation) != (
             None,
             None,

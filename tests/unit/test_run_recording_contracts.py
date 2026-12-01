@@ -432,13 +432,15 @@ def make_acceptance(expected=INITIAL, number=1):
 
 
 def test_reason_values_and_groups():
-    assert len(TerminationReason) == 38  # five added for the DAW path (ADR-035)
+    assert len(TerminationReason) == 40  # five for the DAW path (ADR-035), two exploratory (ADR-052)
     assert all(r.value == r.name.lower() for r in TerminationReason)
     for reason in TerminationReason:
         for outcome in RunOutcome:
             valid = (
                 reason.name in {"INITIAL_CRITERIA_MET", "CANDIDATE_CRITERIA_MET"}
                 and outcome is RunOutcome.SUCCEEDED
+                or reason.name == "EXPLORATORY_CANDIDATE_RETAINED"
+                and outcome is RunOutcome.TECHNICALLY_ACCEPTED
                 or reason.name
                 in {
                     "NO_CHANGE_PROPOSED",
@@ -462,6 +464,7 @@ def test_reason_values_and_groups():
                 and outcome is RunOutcome.CANCELLED
                 or reason.name
                 not in {
+                    "EXPLORATORY_CANDIDATE_RETAINED",
                     "INITIAL_CRITERIA_MET",
                     "CANDIDATE_CRITERIA_MET",
                     "NO_CHANGE_PROPOSED",

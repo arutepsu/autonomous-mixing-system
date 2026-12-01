@@ -107,8 +107,26 @@ class ProposeObjectiveAction:
         require_instance(self.justification, ActionJustification, "ProposeObjectiveAction.justification")
 
 
-# The two proposal outcomes: both carry an action that admission, budgets, control and verification handle alike.
-ACTION_PROPOSALS = (ProposeAction, ProposeObjectiveAction)
+@dataclass(frozen=True)
+class ProposeExploratoryAction:
+    """A reversible trial the decision maker judges worth trying under uncertain evidence (ADR-052); not permission.
+
+    It claims no diagnosed problem and no approved objective. Its evidence is the decision's own observation references;
+    the justification is a recorded explanation, not proof. Allowed only in a run with ``ExploratoryCriteria``.
+    """
+
+    action: Action
+    expected_effect: str
+    justification: ActionJustification
+
+    def __post_init__(self) -> None:
+        require_instance(self.action, Action, "ProposeExploratoryAction.action")
+        require_text(self.expected_effect, "ProposeExploratoryAction.expected_effect")
+        require_instance(self.justification, ActionJustification, "ProposeExploratoryAction.justification")
+
+
+# The proposal outcomes: all carry an action that admission, budgets, control and verification handle alike.
+ACTION_PROPOSALS = (ProposeAction, ProposeObjectiveAction, ProposeExploratoryAction)
 
 
 @dataclass(frozen=True)
@@ -164,7 +182,7 @@ class Decision:
     evidence_ids: tuple[ObservationId, ...]
     rationale: str
     controller: ControllerIdentity
-    outcome: ProposeAction | ProposeObjectiveAction | NoChange | Abstain
+    outcome: ProposeAction | ProposeObjectiveAction | ProposeExploratoryAction | NoChange | Abstain
 
     def __post_init__(self) -> None:
         require_instance(self.decision_id, DecisionId, "Decision.decision_id")

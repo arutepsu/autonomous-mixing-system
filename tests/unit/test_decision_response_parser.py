@@ -335,9 +335,16 @@ def test_a_packet_for_another_call_or_state_is_a_wiring_error(packet, s):
 
 def test_response_schema_is_versioned_canonical_and_closed():
     schema = json.loads(RESPONSE_JSON_SCHEMA)
-    assert RESPONSE_SCHEMA.version == "3"
+    assert RESPONSE_SCHEMA.version == "4"
     variants = {v["properties"]["type"]["const"] for v in schema["oneOf"]}
-    assert variants == {"propose_action", "propose_objective_action", "no_change", "abstain"}  # v3: ADR-046
+    # v3: ADR-046; v4: ADR-052
+    assert variants == {
+        "propose_action",
+        "propose_objective_action",
+        "propose_exploratory_action",
+        "no_change",
+        "abstain",
+    }
     assert all(v["additionalProperties"] is False for v in schema["oneOf"])
 
 

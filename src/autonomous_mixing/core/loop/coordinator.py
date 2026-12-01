@@ -60,7 +60,7 @@ from autonomous_mixing.core.records.results import Success
 from autonomous_mixing.core.records.run_report import RunReport, RunSuspended
 from autonomous_mixing.core.records.run_trace import RunJournalSnapshot, RunTraceEvent
 from autonomous_mixing.core.records.termination import TerminationReason
-from autonomous_mixing.core.records.verification import AssessmentMode
+from autonomous_mixing.core.records.verification import AssessmentMode, CheckStatus
 from autonomous_mixing.core.records.verification_assessment import VerificationAssessment
 from autonomous_mixing.core.records.verification_routing import VerificationRoute
 from autonomous_mixing.core.verification.assessment import assess_verification
@@ -161,6 +161,12 @@ def ordinary(
     match route:
         case VerificationRoute.FINISH_INITIAL_SUCCESS:
             return (progress, (TerminationReason.INITIAL_CRITERIA_MET, "the initial state satisfies every target"))
+        case VerificationRoute.FINISH_INITIAL_GUARD_FAILED:
+            failed = ", ".join(str(c.condition_id) for c in verification.checks if c.status is CheckStatus.FAIL)
+            return (
+                progress,
+                (TerminationReason.INITIAL_GUARD_FAILED, f"the initial state fails its technical guards: {failed}"),
+            )
         case VerificationRoute.FINISH_INITIAL_INCONCLUSIVE:
             return (
                 progress,

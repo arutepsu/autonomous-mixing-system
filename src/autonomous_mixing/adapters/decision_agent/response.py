@@ -57,6 +57,7 @@ from autonomous_mixing.core.records.decision import (
     DecisionResponse,
     NoChange,
     ProposeAction,
+    ProposeExploratoryAction,
     ProposeObjectiveAction,
     Situation,
 )
@@ -82,7 +83,7 @@ from autonomous_mixing.core.records.invariants import require_instance
 from autonomous_mixing.core.records.masking_diagnosis import EXPERIMENTAL_HYPOTHESIS_METHOD_NAME
 from autonomous_mixing.core.records.results import PortFailure, PortFailureCode, PortResult, Success
 
-RESPONSE_SCHEMA = VersionRef("autonomous_mixing.decision_response", "3")
+RESPONSE_SCHEMA = VersionRef("autonomous_mixing.decision_response", "4")
 _TEXT = {"type": "string", "minLength": 1}
 _TEXTS = {"type": "array", "items": _TEXT}
 _REFERENCE_RULE = "Each item is exactly one alias copied unchanged from the packet, with no label, value or commentary."
@@ -207,7 +208,16 @@ def _objective_variant(evidence, objectives, tracks) -> dict:
     }
 
 
-def _schema_document(evidence, candidates, tracks, *, proposal: bool, objective=None) -> dict:
+def _exploratory_variant(evidence, tracks) -> dict:
+    """The objective variant's shape without an addressed objective (ADR-052)."""
+    variant = _objective_variant(evidence, None, tracks)
+    variant["properties"]["type"] = {"const": "propose_exploratory_action"}
+    del variant["properties"]["addressed_objective"]
+    variant["required"].remove("addressed_objective")
+    return variant
+
+
+def _schema_document(evidence, candidates, tracks, *, proposal: bool, objective=None, exploratory=False) -> dict:
     """``objective`` is ``(eligible objective aliases, their tracks)``, ``"family"`` for the unrestricted family
     schema, or None when an objective-driven proposal is unavailable."""
     omit_evidence = evidence == ()  # no current observation: evidence_refs is not part of this call's shape
@@ -240,6 +250,8 @@ def _schema_document(evidence, candidates, tracks, *, proposal: bool, objective=
         variants.append(_objective_variant(evidence, None, None))
     elif objective is not None:
         variants.append(_objective_variant(evidence, *objective))
+    if exploratory:
+        variants.append(_exploratory_variant(evidence, tracks))
     variants += [no_change, abstain]
     if omit_evidence:
         for variant in variants:
@@ -248,7 +260,7 @@ def _schema_document(evidence, candidates, tracks, *, proposal: bool, objective=
     return {"$id": f"{RESPONSE_SCHEMA.name}@{RESPONSE_SCHEMA.version}", "oneOf": variants}
 
 
-_SCHEMA_DOCUMENT = _schema_document(None, None, None, proposal=True, objective="family")
+_SCHEMA_DOCUMENT = _schema_document(None, None, None, proposal=True, objective="family", exploratory=True)
 RESPONSE_JSON_SCHEMA = canonical_json(_SCHEMA_DOCUMENT)
 
 
@@ -274,10 +286,23 @@ def response_schema_for(packet: DecisionPacket) -> dict:
         raise ValueError("the packet's propose_objective_action availability contradicts its eligible objectives")
     entries = {o["objective"]: o for o in document["approved_objectives"]}
     objective = (eligible, tuple(sorted({entries[e]["track"] for e in eligible}))) if eligible else None
-    return _schema_document(evidence, candidates, tracks, proposal=proposal, objective=objective)
+    exploratory = document["decision_options"]["propose_exploratory_action"]["available"]
+    if exploratory and not (evidence and tracks):
+        raise ValueError("the packet's propose_exploratory_action availability contradicts its evidence and controls")
+    return _schema_document(
+        evidence, candidates, tracks, proposal=proposal, objective=objective, exploratory=exploratory
+    )
 
 
 _KEYS = {
+    "propose_exploratory_action": {
+        "type",
+        "action",
+        "evidence_refs",
+        "expected_effect",
+        "rationale",
+        "justification",
+    },  # fmt: skip
     "propose_objective_action": {
         "type",
         "action",
@@ -558,7 +583,7 @@ def _construct(
 ) -> PortResult[DecisionResponse]:
     state, context = situation.state, situation.context
     decision_id = DecisionId(_token(identities))  # identity-source errors are wiring errors and propagate
-    proposing = parts["type"] in ("propose_action", "propose_objective_action")
+    proposing = parts["type"] in ("propose_action", "propose_objective_action", "propose_exploratory_action")
     action_id = ActionId(_token(identities)) if proposing else None
     try:
         if parts["type"] == "no_change":
@@ -572,6 +597,8 @@ def _construct(
             if parts["type"] == "propose_objective_action":
                 outcome = ProposeObjectiveAction(action, parts["expected_effect"], ConditionId(parts["objective"]),
                                                  justification)  # fmt: skip
+            elif parts["type"] == "propose_exploratory_action":
+                outcome = ProposeExploratoryAction(action, parts["expected_effect"], justification)
             else:
                 outcome = ProposeAction(action, parts["expected_effect"],
                                         tuple(ProblemCandidateId(c) for c in parts["candidates"]), justification)  # fmt: skip

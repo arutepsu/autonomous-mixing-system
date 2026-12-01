@@ -188,7 +188,7 @@ def test_run_id_is_a_distinct_identifier_kind():
                 "FINISHED",
             },
         ),
-        (RunOutcome, {"SUCCEEDED", "ABSTAINED", "LIMIT_REACHED", "FAILED", "CANCELLED"}),
+        (RunOutcome, {"SUCCEEDED", "ABSTAINED", "LIMIT_REACHED", "FAILED", "CANCELLED", "TECHNICALLY_ACCEPTED"}),
         (FinalProjectState, {"UNCHANGED", "ACCEPTED_EDITS_RETAINED", "RESTORED_TO_LAST_ACCEPTED", "UNKNOWN"}),
     ],
 )

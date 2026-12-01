@@ -15,7 +15,14 @@ from autonomous_mixing.core.ports.run_journal import (
 from autonomous_mixing.core.records.coordinator_progress import RuntimeProgress
 from autonomous_mixing.core.records.coordinator_runtime import ClockReading
 from autonomous_mixing.core.records.results import Success
-from autonomous_mixing.core.records.run import _REASON_OUTCOMES, FinalProjectState, RunOutcome, RunRecord, RunState
+from autonomous_mixing.core.records.run import (
+    _REASON_OUTCOMES,
+    VERIFIED_OUTCOMES,
+    FinalProjectState,
+    RunOutcome,
+    RunRecord,
+    RunState,
+)
 from autonomous_mixing.core.records.run_report import RunReport
 from autonomous_mixing.core.records.run_trace import RunJournalSnapshot, TerminalSnapshot, TraceAppended
 from autonomous_mixing.core.records.termination import TerminationReason
@@ -106,7 +113,7 @@ def finalize(
     elif (
         acknowledged
         and final_usage.elapsed_seconds >= progress.request.configuration.budget_limits.max_elapsed_seconds
-        and (outcome in (RunOutcome.SUCCEEDED, RunOutcome.ABSTAINED))
+        and (outcome in (*VERIFIED_OUTCOMES, RunOutcome.ABSTAINED))
     ):
         final_outcome, final_reason = (RunOutcome.LIMIT_REACHED, TerminationReason.ELAPSED_TIME_LIMIT)
         final_explanation = f"finalization ended at or beyond the time limit; proposed {reason.value}"

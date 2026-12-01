@@ -43,3 +43,6 @@ class TerminationReason(Enum):
     DAW_CONVERSION_BLOCKED = "daw_conversion_blocked"
     DAW_CONTINUITY_FAILED = "daw_continuity_failed"
     EXPORT_IMPORT_REJECTED = "export_import_rejected"
+    # ADR-052: exploratory runs; a retained candidate passed its declared technical guards, nothing more
+    INITIAL_GUARD_FAILED = "initial_guard_failed"
+    EXPLORATORY_CANDIDATE_RETAINED = "exploratory_candidate_retained"

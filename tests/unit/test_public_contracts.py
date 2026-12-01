@@ -48,17 +48,20 @@ def test_port_protocols_and_outcome_unions_keep_their_shape():
     assert typing.get_args(PreflightResult) == (MetadataReady, PreflightRejected)
     # Deliberate extension, increment 2E (2026-11-05): NoChange joins the decision outcome union.
     # Deliberate extension, ADR-046 (2026-11-26): ProposeObjectiveAction, an objective-driven engineering proposal.
+    # Deliberate extension, ADR-052 (2026-12-01): ProposeExploratoryAction, a reversible exploratory trial.
     from autonomous_mixing.core.records.decision import (
         Abstain,
         Decision,
         NoChange,
         ProposeAction,
+        ProposeExploratoryAction,
         ProposeObjectiveAction,
     )
 
     assert typing.get_args(typing.get_type_hints(Decision)["outcome"]) == (
         ProposeAction,
         ProposeObjectiveAction,
+        ProposeExploratoryAction,
         NoChange,
         Abstain,
     )

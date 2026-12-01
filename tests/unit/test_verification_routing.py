@@ -97,6 +97,7 @@ def test_route_members_and_values_are_exact():
         ("FINISH_INITIAL_SUCCESS", "finish_initial_success"),
         ("CHECK_BASELINE_READINESS", "check_baseline_readiness"),
         ("FINISH_INITIAL_INCONCLUSIVE", "finish_initial_inconclusive"),
+        ("FINISH_INITIAL_GUARD_FAILED", "finish_initial_guard_failed"),  # ADR-052, exploratory criteria only
         ("COMMIT_THEN_FINISH", "commit_then_finish"),
         ("COMMIT_THEN_ITERATE", "commit_then_iterate"),
         ("RESTORE_THEN_CONSIDER_ITERATION", "restore_then_consider_iteration"),
@@ -110,7 +111,8 @@ def test_route_table(mode, tg, im, gd, verdict, target_status, route):
 
 
 def test_every_route_is_reachable():
-    assert {row[-1] for row in ROUTE_TABLE} == set(VerificationRoute)
+    # The exploratory-only route is reached in test_exploratory_core.py and never by target-based criteria.
+    assert {row[-1] for row in ROUTE_TABLE} == set(VerificationRoute) - {VerificationRoute.FINISH_INITIAL_GUARD_FAILED}
 
 
 @pytest.mark.parametrize(

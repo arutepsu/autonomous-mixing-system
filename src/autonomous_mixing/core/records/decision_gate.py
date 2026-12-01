@@ -15,6 +15,7 @@ from autonomous_mixing.core.records.decision import (
     Decision,
     NoChange,
     ProposeAction,
+    ProposeExploratoryAction,
     ProposeObjectiveAction,
 )
 from autonomous_mixing.core.records.identifiers import ProblemCandidateId
@@ -105,7 +106,7 @@ class EvidenceBlocked:
 
 @dataclass(frozen=True)
 class ReadyForAdmission:
-    """A valid proposal whose selected candidates all have sufficient available evidence; admission decides next."""
+    """A valid proposal whose own route's evidence conditions hold; admission decides next."""
 
     decision: Decision
 
@@ -139,6 +140,16 @@ class ObjectiveNotEstablished:
         require_text(self.explanation, "ObjectiveNotEstablished.explanation")
 
 
+@dataclass(frozen=True)
+class ExploratoryBlocked:
+    """A valid exploratory proposal none of whose cited observations is available (ADR-052); it is never executed."""
+
+    decision: Decision
+
+    def __post_init__(self) -> None:
+        _require_outcome(self.decision, ProposeExploratoryAction, "ExploratoryBlocked.decision")
+
+
 DecisionGateResult = (
     InvalidResponse
     | KeepState
@@ -146,5 +157,6 @@ DecisionGateResult = (
     | DeclineAction
     | EvidenceBlocked
     | ObjectiveNotEstablished
+    | ExploratoryBlocked
     | ReadyForAdmission
 )

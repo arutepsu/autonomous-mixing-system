@@ -64,7 +64,7 @@ def test_the_packet_presents_an_unmet_approved_objective_with_its_recorded_statu
     s, objectives = unmet()
     packet = packet_of(s, objectives)
     doc = json.loads(packet.payload)
-    assert doc["schema"] == [PACKET_SCHEMA.name, "5"] and PACKET_SCHEMA.version == "5"
+    assert doc["schema"] == [PACKET_SCHEMA.name, "6"] and PACKET_SCHEMA.version == "6"
     (entry,) = doc["approved_objectives"]
     assert entry["objective"] == alias(packet, AliasKind.CONDITION, "bass-target")
     assert entry["track"] == alias(packet, AliasKind.TRACK, "t2") and entry["direction"] == "lower"
@@ -207,7 +207,7 @@ def test_the_packet_binding_includes_the_objectives():
 
 
 def test_versions_and_prompt_state_the_objective_path_and_its_labelling():
-    assert (PROMPT.version, RESPONSE_SCHEMA.version, PACKET_SCHEMA.version) == ("5", "3", "5")
+    assert (PROMPT.version, RESPONSE_SCHEMA.version, PACKET_SCHEMA.version) == ("6", "4", "6")
     for phrase in ("approved objective", "addressed_objective", "objective-driven engineering", "not a diagnosed",
                    "limited assumption"):  # fmt: skip
         assert phrase in SYSTEM, phrase

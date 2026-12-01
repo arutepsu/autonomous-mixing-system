@@ -6,6 +6,7 @@ from autonomous_mixing.core.records.verification import (
     AssessmentMode,
     CheckStatus,
     DeltaGuard,
+    ExploratoryCriteria,
     TargetStatus,
     Verdict,
     VerificationResult,
@@ -63,6 +64,9 @@ def validate_verification_references(result: VerificationResult, criteria: Accep
                         f"ACCEPTED result with UNMET targets requires improvement {improvement.condition_id} to PASS"
                     )
 
+    # ADR-052: exactly the exploratory criteria have no configured target; no other status may stand in for that.
+    if isinstance(criteria, ExploratoryCriteria) is not (result.target_status is TargetStatus.NOT_CONFIGURED):
+        raise ValueError("target status NOT_CONFIGURED belongs to exploratory criteria, and only to them")
     target_statuses = [by_id[t.condition_id].status for t in criteria.targets]
     has_fail = CheckStatus.FAIL in target_statuses
     has_unavailable = CheckStatus.UNAVAILABLE in target_statuses

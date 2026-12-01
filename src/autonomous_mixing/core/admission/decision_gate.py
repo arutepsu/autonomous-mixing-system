@@ -15,6 +15,7 @@ from autonomous_mixing.core.records.decision import (
     DecisionResponse,
     NoChange,
     ProposeAction,
+    ProposeExploratoryAction,
     ProposeObjectiveAction,
     Situation,
 )
@@ -22,6 +23,7 @@ from autonomous_mixing.core.records.decision_gate import (
     DecisionGateResult,
     DeclineAction,
     EvidenceBlocked,
+    ExploratoryBlocked,
     InvalidResponse,
     KeepState,
     ObjectiveGateCode,
@@ -143,5 +145,12 @@ def assess_decision(
         case ProposeObjectiveAction():
             (evidence,) = [e for e in objectives if e.approval.condition_id == outcome.objective_id]
             return _objective_route(situation, decision, evidence)
+        case ProposeExploratoryAction():
+            # ADR-052: exploratory criteria are checked structurally above. Some cited measurement must be available; the
+            # gate judges neither the musical choice nor its direction or size. Admission checks scope and bounds next.
+            cited = set(decision.evidence_ids)
+            available = any(o.observation_id in cited and not isinstance(o.result, Unavailable)
+                            for o in situation.observations)  # fmt: skip
+            return ReadyForAdmission(decision) if available else ExploratoryBlocked(decision)
         case _:
             assert_never(outcome)

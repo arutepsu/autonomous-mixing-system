@@ -329,10 +329,10 @@ def test_call_schema_enumerates_exactly_the_packet_aliases_and_is_deterministic(
     again = build_claude_request(s, config=config(), exchange_id="ex-1", requested_at=UTC)
     assert first == again and (first.prompt, first.response_schema) == (PROMPT, RESPONSE_SCHEMA)
     assert (PROMPT.version, RESPONSE_SCHEMA.version, PACKET_SCHEMA.version) == (
-        "5",
-        "3",
-        "5",
-    )  # Increment A: packet/prompt v5; response shape stays v3; older packet semantics are not replayed
+        "6",
+        "4",
+        "6",
+    )  # ADR-052: packet/prompt v6 and response v4; older interfaces are not replayed
 
 
 def test_abstention_meanings_cover_exactly_the_core_reasons():

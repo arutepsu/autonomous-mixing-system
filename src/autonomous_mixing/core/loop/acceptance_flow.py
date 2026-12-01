@@ -26,6 +26,7 @@ from autonomous_mixing.core.records.feedback import ActionFeedback, ActionFeedba
 from autonomous_mixing.core.records.identifiers import AcceptanceId
 from autonomous_mixing.core.records.run import AttemptDisposition, CorrectionAttempt
 from autonomous_mixing.core.records.termination import TerminationReason
+from autonomous_mixing.core.records.verification import TargetStatus
 from autonomous_mixing.core.records.verification_routing import VerificationRoute
 
 
@@ -253,6 +254,14 @@ def finish_acceptance(
         )
     if stop:
         return (progress, stop)
+    if ctx.verification.target_status is TargetStatus.NOT_CONFIGURED:  # ADR-052: one retained trial ends the run
+        return (
+            progress,
+            (
+                TerminationReason.EXPLORATORY_CANDIDATE_RETAINED,
+                "technically accepted exploratory candidate: the declared guards passed; no claim that the mix improved",
+            ),
+        )
     if route is VerificationRoute.COMMIT_THEN_FINISH:
         return (progress, (TerminationReason.CANDIDATE_CRITERIA_MET, "the accepted candidate satisfies every target"))
     return (progress, None)

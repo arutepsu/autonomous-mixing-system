@@ -21,6 +21,7 @@ from autonomous_mixing.core.records.verification import (
     CheckStatus,
     ComparisonOperator,
     DeltaGuard,
+    ExploratoryCriteria,
     ImprovementCondition,
     ImprovementDirection,
     TargetCondition,
@@ -49,7 +50,8 @@ def assess_verification(request: VerificationAssessment) -> VerificationResult:
     """Return the verification result for ``request``: one check per condition in configuration order.
 
     Every check is computed even when an earlier one decides the verdict. Target status: any target FAIL
-    is UNMET, otherwise any target UNAVAILABLE is UNKNOWN, otherwise SATISFIED. INITIAL: improvements and
+    is UNMET, otherwise any target UNAVAILABLE is UNKNOWN, otherwise SATISFIED; exploratory criteria (ADR-052) are
+    always NOT_CONFIGURED and judged by their guards alone. INITIAL: improvements and
     delta guards are NOT_APPLICABLE; any applicable FAIL rejects, otherwise any UNAVAILABLE is
     inconclusive. ATTEMPT, first rule wins: a guard FAIL rejects; UNMET targets with an improvement FAIL
     reject; any UNAVAILABLE is inconclusive; otherwise accepted (including SATISFIED targets with an
@@ -65,7 +67,9 @@ def assess_verification(request: VerificationAssessment) -> VerificationResult:
     by_id = {check.condition_id: check.status for check in checks}
 
     target_statuses = [by_id[t.condition_id] for t in criteria.targets]
-    if CheckStatus.FAIL in target_statuses:
+    if isinstance(criteria, ExploratoryCriteria):
+        target_status = TargetStatus.NOT_CONFIGURED
+    elif CheckStatus.FAIL in target_statuses:
         target_status = TargetStatus.UNMET
     elif CheckStatus.UNAVAILABLE in target_statuses:
         target_status = TargetStatus.UNKNOWN

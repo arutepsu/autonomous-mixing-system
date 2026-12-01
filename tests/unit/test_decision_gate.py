@@ -41,6 +41,7 @@ from autonomous_mixing.core.records.decision_gate import (
     DecisionGateResult,
     DeclineAction,
     EvidenceBlocked,
+    ExploratoryBlocked,
     InvalidResponse,
     KeepState,
     ObjectiveNotEstablished,
@@ -290,7 +291,7 @@ def test_result_records_have_exact_required_fields(record, fields):
         record()
 
 
-def test_the_result_union_is_exactly_the_seven_routes():  # ADR-046 adds ObjectiveNotEstablished
+def test_the_result_union_is_exactly_the_eight_routes():  # ADR-046: ObjectiveNotEstablished; ADR-052: ExploratoryBlocked
     assert typing.get_args(DecisionGateResult) == (
         InvalidResponse,
         KeepState,
@@ -298,6 +299,7 @@ def test_the_result_union_is_exactly_the_seven_routes():  # ADR-046 adds Objecti
         DeclineAction,
         EvidenceBlocked,
         ObjectiveNotEstablished,
+        ExploratoryBlocked,
         ReadyForAdmission,
     )
 
