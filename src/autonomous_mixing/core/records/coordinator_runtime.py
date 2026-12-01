@@ -41,7 +41,7 @@ from autonomous_mixing.core.records.observation import (
     validate_observation_sources,
 )
 from autonomous_mixing.core.records.project import ProjectState
-from autonomous_mixing.core.records.provider_run import ProviderRunBinding
+from autonomous_mixing.core.records.provider_run import HypothesisProviderRunBinding, ProviderRunBinding
 from autonomous_mixing.core.records.rendering import (
     ExecutionWorkspace,
     RenderedCandidate,
@@ -264,6 +264,9 @@ class RunRequest:
     def __post_init__(self) -> None:
         if self.provider_binding is not None:
             require_instance(self.provider_binding, ProviderRunBinding, "provider binding")
+            if isinstance(self.provider_binding, HypothesisProviderRunBinding):
+                # ADR-050: the loop, status and reopen checks read the screened policy; refused before any operation
+                raise ValueError("the hypothesis provider binding is not composed into any run yet")
         require_instance(self.run_id, RunId, "RunRequest.run_id")
         require_instance(self.initial_state, ProjectState, "RunRequest.initial_state")
         require_instance(self.configuration, RunConfiguration, "RunRequest.configuration")

@@ -65,6 +65,7 @@ from autonomous_mixing.core.records.feedback import (
     PortFailureFeedback,
 )
 from autonomous_mixing.core.records.identifiers import ArtifactId, AttemptId, DecisionCallId, ExecutionId, Revision
+from autonomous_mixing.core.records.masking_diagnosis import EXPERIMENTAL_HYPOTHESIS_METHOD_NAME
 from autonomous_mixing.core.records.objectives import ObjectiveEvidence, ObjectiveEvidenceContradiction
 from autonomous_mixing.core.records.rendering import CandidateIdentity, ExecutionWorkspace
 from autonomous_mixing.core.records.results import PortFailure, PortFailureCode, Success
@@ -307,6 +308,27 @@ def decision_round(
     return (progress, None)
 
 
+def _blocked_reason(situation: Situation, route: EvidenceBlocked) -> tuple[str, str, str]:
+    """(feedback code, feedback explanation, termination explanation) of a blocked proposal.
+
+    A hypothesis (ADR-050) is blocked because it is not an action basis although its evidence may be available; any other
+    blocked candidate lacks available evidence, with the historical code and wording.
+    """
+    methods = {c.candidate_id: c.method.name for c in situation.diagnosis.candidates}
+    is_hypothesis = {c: methods[c] == EXPERIMENTAL_HYPOTHESIS_METHOD_NAME for c in route.blocked_candidate_ids}
+    lacking = ", ".join(str(c) for c, h in is_hypothesis.items() if not h)
+    hypotheses = ", ".join(str(c) for c, h in is_hypothesis.items() if h)
+    note = f"interaction hypotheses are not an action basis: {hypotheses}"
+    if not lacking:
+        return ("hypothesis_not_action_basis", note, note)
+    suffix = f"; {note}" if hypotheses else ""
+    return (
+        "insufficient_evidence",
+        f"candidates lack available evidence: {lacking}{suffix}",
+        f"the proposal's candidates lack sufficient available evidence: {lacking}{suffix}",
+    )
+
+
 def evaluate_decision(
     progress: RuntimeProgress,
     call_id: DecisionCallId,
@@ -433,14 +455,8 @@ def evaluate_decision(
                 feedback_stop_4 = (_ABSTENTION_REASONS[code], f"the controller abstained: {code}")
             return (progress, feedback_stop_4)
         case EvidenceBlocked():
-            blocked = ", ".join((str(c) for c in route.blocked_candidate_ids))
-            outcome = _rejection(
-                decision.outcome.action,
-                attempt_id,
-                FeedbackStage.EVIDENCE_GATE,
-                "insufficient_evidence",
-                f"candidates lack available evidence: {blocked}",
-            )
+            code, why_feedback, why_stop = _blocked_reason(situation, route)
+            outcome = _rejection(decision.outcome.action, attempt_id, FeedbackStage.EVIDENCE_GATE, code, why_feedback)
             progress, feedback_stop_5 = add_feedback(
                 progress,
                 call_id,
@@ -452,10 +468,7 @@ def evaluate_decision(
                 on_progress=on_progress,
             )
             if not feedback_stop_5:
-                feedback_stop_5 = (
-                    TerminationReason.INSUFFICIENT_EVIDENCE,
-                    f"the proposal's candidates lack sufficient available evidence: {blocked}",
-                )
+                feedback_stop_5 = (TerminationReason.INSUFFICIENT_EVIDENCE, why_stop)
             return (progress, feedback_stop_5)
         case ObjectiveNotEstablished():
             # ADR-046: recorded, never executed; an objective-driven engineering proposal, not a diagnosis

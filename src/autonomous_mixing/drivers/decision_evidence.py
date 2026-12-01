@@ -1,7 +1,11 @@
 """Read-only R5A provenance checks; owns no provider transport, DSP, coordinator or journal writes."""
 
 from autonomous_mixing.adapters.decision_agent.config import ClaudeConfig
-from autonomous_mixing.adapters.decision_agent.coverage import MaskingCoverageContext
+from autonomous_mixing.adapters.decision_agent.coverage import (
+    HypothesisCoverageContext,
+    MaskingCoverageContext,
+    mapping_sha256,
+)
 from autonomous_mixing.adapters.decision_agent.prompt import PROMPT, build_claude_request, provider_identity
 from autonomous_mixing.adapters.decision_agent.response import RESPONSE_SCHEMA
 from autonomous_mixing.core.loop.objectives import objective_evidence_at
@@ -13,7 +17,7 @@ from autonomous_mixing.core.records.decision_evidence import DecisionEvidenceRej
 from autonomous_mixing.core.records.decision_exchange import ExchangeFound, call_key_of
 from autonomous_mixing.core.records.invariants import require_instance
 from autonomous_mixing.core.records.objectives import ObjectiveApprovalSet
-from autonomous_mixing.core.records.provider_run import ProviderRunBinding
+from autonomous_mixing.core.records.provider_run import HypothesisProviderRunBinding, ProviderRunBinding
 from autonomous_mixing.core.records.results import PortFailure, Success
 from autonomous_mixing.core.records.run_trace import DispatchIntent, OperationKind, OperationObserved
 from autonomous_mixing.core.records.verification_evidence import StateEvidence
@@ -38,6 +42,10 @@ class ConfiguredDecisionEvidenceSource:
             RESPONSE_SCHEMA,
         ):
             raise ValueError("provider configuration differs from frozen run binding")
+        if isinstance(binding, HypothesisProviderRunBinding):
+            require_instance(coverage, HypothesisCoverageContext, "hypothesis coverage")
+            if mapping_sha256(coverage) != binding.mapping_sha256:
+                raise ValueError("coverage band mapping differs from the frozen run binding")
         if coverage is not None:
             require_instance(coverage, MaskingCoverageContext, "coverage")
             if coverage.policy != binding.diagnosis_policy:

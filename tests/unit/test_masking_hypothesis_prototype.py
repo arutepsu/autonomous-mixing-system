@@ -484,14 +484,13 @@ def test_a_provider_bound_run_stops_on_a_hypothesis_source_before_any_provider_c
     assert setup.world is None or not [m for m in setup.world.sent if m["type"] == "set_gain_db"]
 
 
-def test_the_decision_gate_does_not_block_a_hypothesis_in_custom_wiring(recorded_run):
-    """Records the known ADR-049 boundary, not a wanted permission: the gate does not know the method, so wiring that
-    bypasses the provider binding could admit a proposal on a hypothesis. Change the ADR if this changes."""
+def test_the_decision_gate_blocks_a_hypothesis_in_custom_wiring(recorded_run):
+    """Increment A closes the custom-wiring action-authority gap documented by ADR-049."""
     from autonomous_mixing.core.admission.decision_gate import assess_decision
     from autonomous_mixing.core.records.decision import DecisionResponse
-    from autonomous_mixing.core.records.decision_gate import ReadyForAdmission
+    from autonomous_mixing.core.records.decision_gate import EvidenceBlocked
 
     situation, decision = recorded_run["hypothesis"], recorded_run["proof"].result.decision
     (candidate,) = situation.diagnosis.candidates
     proposal = replace(decision, outcome=replace(decision.outcome, candidate_ids=(candidate.candidate_id,)))
-    assert isinstance(assess_decision(situation, DecisionResponse(proposal)), ReadyForAdmission)
+    assert isinstance(assess_decision(situation, DecisionResponse(proposal)), EvidenceBlocked)

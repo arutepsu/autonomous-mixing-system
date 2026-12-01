@@ -370,7 +370,7 @@ def _hypothesis_evidence(counts: str, label: str, cutoff_met: bool) -> Diagnosti
             "energy screens use a theoretical PCM_16 rounding noise reference, not measured noise",
             "overlapping analysis windows are not independent listening observations",
             "no automatic correction implication, track attribution, gain direction or perceptual improvement",
-            "offline prototype only; production provider/CLI integration requires separate review",
+            "informational only: not an action basis in any decision interface",
         ),
         missing_information=(),
     )

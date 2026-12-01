@@ -77,7 +77,9 @@ class DeclineAction:
 
 @dataclass(frozen=True)
 class EvidenceBlocked:
-    """A valid proposal whose selected candidates listed here lack sufficient available evidence.
+    """A valid proposal whose selected candidates listed here lack a sufficient action basis.
+
+    This includes informational interaction hypotheses even when their measured evidence is available.
 
     ``blocked_candidate_ids`` is nonempty, unique and a subsequence of the proposal's ``candidate_ids``.
     """

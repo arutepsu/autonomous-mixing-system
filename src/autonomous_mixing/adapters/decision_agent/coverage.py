@@ -11,6 +11,7 @@ per job. A missing or mismatched policy is a ``ValueError`` while the packet is 
 
 from dataclasses import dataclass
 
+from autonomous_mixing.core.records.decision_exchange import canonical_json, sha256_text
 from autonomous_mixing.core.records.diagnosis import DiagnosisCoverage, DiagnosisReport, ProblemFamily
 from autonomous_mixing.core.records.identifiers import DiagnosisCoverageId
 from autonomous_mixing.core.records.masking_diagnosis import (
@@ -18,6 +19,7 @@ from autonomous_mixing.core.records.masking_diagnosis import (
     EXPERIMENTAL_HYPOTHESIS_METHOD_NAME,
     ExperimentalMaskingDiagnosisJob,
     ExperimentalMaskingDiagnosisPolicy,
+    ExperimentalMaskingHypothesisPolicy,
 )
 
 LIMITATIONS = (
@@ -66,15 +68,35 @@ class MaskingCoverageContext:
                 raise ValueError("the policy assesses a band the mapping does not describe")
 
 
+@dataclass(frozen=True)
+class HypothesisCoverageContext(MaskingCoverageContext):
+    """Explicit opt-in to informational hypotheses; the frozen source policy validates the same band mapping."""
+
+    policy: ExperimentalMaskingHypothesisPolicy
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.policy, ExperimentalMaskingHypothesisPolicy):
+            raise ValueError("hypothesis coverage needs its frozen hypothesis policy")
+        MaskingCoverageContext(self.policy.source_policy, self.bands, self.fft_size)
+
+
+def mapping_sha256(context: MaskingCoverageContext) -> str:
+    """SHA-256 of the band mapping the packet states (``bands`` and ``fft_size``)."""
+    return sha256_text(canonical_json({"bands": context.bands, "fft_size": context.fft_size}))
+
+
 def _is_rule(row: DiagnosisCoverage) -> bool:
-    return row.method is not None and row.method.name == EXPERIMENTAL_DIAGNOSIS_METHOD_NAME
+    return row.method is not None and row.method.name in (
+        EXPERIMENTAL_DIAGNOSIS_METHOD_NAME,
+        EXPERIMENTAL_HYPOTHESIS_METHOD_NAME,
+    )
 
 
 def matched_jobs(
     report: DiagnosisReport, context: MaskingCoverageContext | None
 ) -> dict[DiagnosisCoverageId, ExperimentalMaskingDiagnosisJob]:
     """The policy job of every row of the experimental rule; ``ValueError`` unless rows and jobs match one to one."""
-    if any(
+    if not isinstance(context, HypothesisCoverageContext) and any(
         row.method is not None and row.method.name == EXPERIMENTAL_HYPOTHESIS_METHOD_NAME for row in report.coverage
     ):
         raise ValueError("the offline hypothesis prototype is not enabled in provider packets")
@@ -84,14 +106,18 @@ def matched_jobs(
         return {}
     if not isinstance(context, MaskingCoverageContext):
         raise ValueError("coverage must be a MaskingCoverageContext")
-    remaining = {job.measurements[0].selector.scope: job for job in context.policy.jobs}
-    if len(remaining) != len(context.policy.jobs):
+    source = context.policy.source_policy if isinstance(context, HypothesisCoverageContext) else context.policy
+    remaining = {job.measurements[0].selector.scope: job for job in source.jobs}
+    if len(remaining) != len(source.jobs):
         raise ValueError("masking coverage is ambiguous: two policy jobs share one scope")
     matched = {}
     for row in report.coverage:
         if row.family is not ProblemFamily.MASKING:
             if _is_rule(row):
                 raise ValueError("a masking rule cannot cover another problem family")
+            if row.method is not None and isinstance(context, HypothesisCoverageContext):
+                # nothing but the frozen policy's method is validated here, so nothing else may become an action basis
+                raise ValueError("a hypothesis run's diagnosis may report only its own method")
             continue
         if row.method != context.policy.method or row.scope not in remaining:
             raise ValueError("masking coverage does not match exactly one job of the frozen diagnosis policy")
@@ -103,13 +129,14 @@ def matched_jobs(
 
 def assessment(job: ExperimentalMaskingDiagnosisJob, context: MaskingCoverageContext, track_alias) -> dict:
     """The public facts of one job: bands, tested cells, windows, rule minimums and fixed limitation codes."""
-    geometry, cells, screen = job.support.geometry, job.support.cells, context.policy.screening
+    source = context.policy.source_policy if isinstance(context, HypothesisCoverageContext) else context.policy
+    geometry, cells, screen = job.support.geometry, job.support.cells, source.screening
     region = geometry.region.bands
 
     def bins(band):
         return [list(item) for item in context.bands[band]]
 
-    return {
+    document = {
         "direction": {"masker": track_alias(geometry.pair.masker), "target": track_alias(geometry.pair.target)},
         "configured_bands": [
             {"band": band, "fft_bins": bins(band), "tested_cells": sum(1 for _, b in cells if b == band)}
@@ -146,3 +173,12 @@ def assessment(job: ExperimentalMaskingDiagnosisJob, context: MaskingCoverageCon
         },
         "limitations": list(LIMITATIONS),
     }
+
+    if isinstance(context, HypothesisCoverageContext):
+        rule = document["rule"]
+        requires = rule.pop("candidate_requires_all")
+        del requires["minimum_robust_fraction"]
+        rule["hypothesis_requires_all"] = requires
+        rule["informational_screened_fraction_cutoff"] = screen.minimum_robust_fraction
+        rule["meaning"] = "provisional interaction hypothesis, not an action basis; not proven audible masking"
+    return document

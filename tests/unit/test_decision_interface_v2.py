@@ -221,6 +221,7 @@ def test_an_empty_diagnosis_makes_proposals_unavailable_but_keeps_the_capability
     assert doc["schema"] == [PACKET_SCHEMA.name, PACKET_SCHEMA.version] and set(doc["diagnosis"]) == {
         "coverage",
         "problem_candidates",
+        "interaction_hypotheses",
     }
     assert doc["diagnosis"]["problem_candidates"] == [] and doc["actions"]["set_track_gain"]  # capability stays listed
     assert doc["criteria"]["targets"]  # criteria are still sent, as verification criteria
@@ -328,10 +329,10 @@ def test_call_schema_enumerates_exactly_the_packet_aliases_and_is_deterministic(
     again = build_claude_request(s, config=config(), exchange_id="ex-1", requested_at=UTC)
     assert first == again and (first.prompt, first.response_schema) == (PROMPT, RESPONSE_SCHEMA)
     assert (PROMPT.version, RESPONSE_SCHEMA.version, PACKET_SCHEMA.version) == (
-        "4",
+        "5",
         "3",
-        "4",
-    )  # ADR-048: packet and prompt v4; the response schema did not change; v1 to v3 runs stay refused
+        "5",
+    )  # Increment A: packet/prompt v5; response shape stays v3; older packet semantics are not replayed
 
 
 def test_abstention_meanings_cover_exactly_the_core_reasons():

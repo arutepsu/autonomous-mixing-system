@@ -79,6 +79,7 @@ from autonomous_mixing.core.records.identifiers import (
     VersionRef,
 )
 from autonomous_mixing.core.records.invariants import require_instance
+from autonomous_mixing.core.records.masking_diagnosis import EXPERIMENTAL_HYPOTHESIS_METHOD_NAME
 from autonomous_mixing.core.records.results import PortFailure, PortFailureCode, PortResult, Success
 
 RESPONSE_SCHEMA = VersionRef("autonomous_mixing.decision_response", "3")
@@ -479,6 +480,14 @@ def parse_decision_response(
     try:
         document = _strict_document(body)
         parts = _interpret(document, _References(packet.binding))
+        if parts["type"] == "propose_action":
+            eligible = {
+                c.candidate_id.value
+                for c in situation.diagnosis.candidates
+                if c.method.name != EXPERIMENTAL_HYPOTHESIS_METHOD_NAME
+            }
+            if not set(parts["candidates"]) <= eligible:
+                raise _Invalid("reference.hypothesis", "interaction hypotheses are not an action basis")
     except _Invalid as error:
         return _invalid(str(error))
     return _construct(parts, situation, identities, tuple(e.approval for e in objectives))

@@ -32,6 +32,7 @@ from autonomous_mixing.core.records.decision_gate import (
 from autonomous_mixing.core.records.diagnosis import ProblemCandidate
 from autonomous_mixing.core.records.identifiers import ObservationId
 from autonomous_mixing.core.records.invariants import require_instance
+from autonomous_mixing.core.records.masking_diagnosis import EXPERIMENTAL_HYPOTHESIS_METHOD_NAME
 from autonomous_mixing.core.records.objectives import ObjectiveDirection, ObjectiveEvidence
 from autonomous_mixing.core.records.observation import Observation, Unavailable
 from autonomous_mixing.core.records.project import ProjectState
@@ -39,8 +40,8 @@ from autonomous_mixing.core.records.verification import CheckStatus
 
 
 def _lacks_available_evidence(candidate: ProblemCandidate, observations: dict[ObservationId, Observation]) -> bool:
-    """True if the candidate is marked insufficient or none of its own observations is available."""
-    if candidate.evidence.insufficient_evidence:
+    """Informational hypotheses never establish action authority; other candidates need available evidence."""
+    if candidate.method.name == EXPERIMENTAL_HYPOTHESIS_METHOD_NAME or candidate.evidence.insufficient_evidence:
         return True
     return all(isinstance(observations[o].result, Unavailable) for o in candidate.evidence_ids)
 
@@ -107,7 +108,7 @@ def assess_decision(
     with the original message; other exceptions propagate. NoChange routes to ``KeepState``, a
     MISSING_CONTEXT abstention to ``RequestContext`` and any other abstention to ``DeclineAction``. For a
     proposal, each selected candidate is checked against its own evidence only: it is blocked if its
-    evidence is marked insufficient or none of its own observations has a result other than
+    method is an informational interaction hypothesis, its evidence is marked insufficient or none of its own observations has a result other than
     ``Unavailable`` (a measured zero is available; partial availability passes). Blocked candidates are
     reported in proposal order as ``EvidenceBlocked``; otherwise the result is ``ReadyForAdmission``,
     which is not permission to act. An objective-driven proposal (ADR-046) is checked against its approval's

@@ -8,7 +8,8 @@ An allowlist projection, never ``asdict`` or the record codec: every outbound fi
 - the run scope, current observations (metric, scope, value and unit, or the unavailable reason);
 - every target, improvement and guard with operator, threshold or delta, unit, scope and baseline, plus a fixed
   semantics glossary;
-- diagnosis coverage and ``problem_candidates`` (diagnosed problems, never actions) with ``evidence_refs`` aliases and
+- diagnosis coverage, ``problem_candidates`` (diagnosed problems, never actions) and, separately, informational
+  ``interaction_hypotheses`` (ADR-050: not diagnosed problems, not an action basis), with ``evidence_refs`` aliases and
   the full evidence statement (strength, uncertainty, representation, insufficiency flag, limitations, missing
   information), unchanged;
 - each masking coverage row's ``assessment`` (ADR-048): what the frozen diagnosis policy covered and did not cover, and
@@ -81,11 +82,12 @@ from autonomous_mixing.core.records.feedback import (
 )
 from autonomous_mixing.core.records.identifiers import Revision, VersionRef
 from autonomous_mixing.core.records.invariants import require_instance
+from autonomous_mixing.core.records.masking_diagnosis import EXPERIMENTAL_HYPOTHESIS_METHOD_NAME
 from autonomous_mixing.core.records.objectives import ObjectiveEvidence
 from autonomous_mixing.core.records.observation import AnalysisScope, MeasuredScalar, Observation
 from autonomous_mixing.core.records.verification import AbsoluteGuard, CheckStatus, DeltaGuard
 
-PACKET_SCHEMA = VersionRef("autonomous_mixing.decision_packet", "4")
+PACKET_SCHEMA = VersionRef("autonomous_mixing.decision_packet", "5")
 PROPOSAL_BASIS = "supplied_problem_candidate"  # ADR-045 policy A
 OBJECTIVE_BASIS = "approved_objective"  # ADR-046, only for a run with producer approvals
 ALIAS_STRATEGY = VersionRef("autonomous_mixing.alias.sha256_run_scoped", "1")
@@ -130,6 +132,13 @@ SEMANTICS = {
         "values, units and commentary are never part of a reference. Explanations belong in rationale, "
         "expected_effect, explanation or justification. When this packet lists no current observation, the response "
         "has no evidence_refs field at all"
+    ),
+    "interaction_hypotheses": (
+        "provisional model interaction, not a fault diagnosis, not an action basis and not proven audible masking. "
+        "It establishes no wrong track level, gain direction or correction size. You may reject it, keep the state "
+        "or abstain. An approved objective is an independent engineering basis, never confirmation of a hypothesis. "
+        "Hypothesis strength is not confidence, severity or a probability. insufficient_evidence false means only that "
+        "the method's own predicates hold; it does not mean that the evidence is sufficient for acting"
     ),
     "problem_candidates": (
         "diagnosed problems reported by the diagnosis stage with their evidence statement; they are not actions, "
@@ -187,7 +196,10 @@ SEMANTICS = {
         "not a precise physical frequency range. The masker's thresholds include spreading between model partitions, "
         "so masker energy in a band that is not assessed can still affect thresholds in configured bands. A cell is "
         "one overlapping analysis window in one band. The rule's minimums and screens are uncalibrated engineering "
-        "settings: a candidate is reported only when all of them are met, a value close to a minimum is not partial "
+        "settings: a screened problem candidate requires all candidate_requires_all minimums; an interaction "
+        "hypothesis requires all hypothesis_requires_all predicates (support and persistence), and its listed fraction "
+        "cutoff is informational. "
+        "For either method, a value close to a minimum is not partial "
         "evidence, and neither meeting nor missing one proves audible masking or its absence. Coverage is information "
         "for judging how limited the evidence is; it is not a proposal basis and not a request to act or to abstain"
     ),
@@ -491,7 +503,7 @@ def _objective_option(situation: Situation, objectives, documents: list, exhaust
 def _decision_options(situation: Situation, objectives=(), documents=()) -> dict:
     """The policy and factual availability of each outcome; derived from the same facts the core validates."""
     unavailable = []
-    if not situation.diagnosis.candidates:
+    if not any(c.method.name != EXPERIMENTAL_HYPOTHESIS_METHOD_NAME for c in situation.diagnosis.candidates):
         unavailable.append("no_problem_candidates")
     if not situation.capabilities.gain_actions:
         unavailable.append("no_advertised_gain_control")
@@ -645,7 +657,16 @@ def project_decision_input(
         "criteria": _criteria(situation, alias),
         "diagnosis": {
             "coverage": [_coverage(c, alias, jobs, coverage) for c in situation.diagnosis.coverage],
-            "problem_candidates": [_candidate(c, alias) for c in situation.diagnosis.candidates],
+            "problem_candidates": [
+                _candidate(c, alias)
+                for c in situation.diagnosis.candidates
+                if c.method.name != EXPERIMENTAL_HYPOTHESIS_METHOD_NAME
+            ],
+            "interaction_hypotheses": [
+                _candidate(c, alias)
+                for c in situation.diagnosis.candidates
+                if c.method.name == EXPERIMENTAL_HYPOTHESIS_METHOD_NAME
+            ],
         },
         "decision_options": _decision_options(situation, objectives, objective_documents),
         "approved_objectives": sorted(objective_documents, key=lambda d: d["objective"]),

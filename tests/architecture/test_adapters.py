@@ -337,16 +337,16 @@ DECISION_AGENT_EDGES = {
         | {f"{PORTS}.coordinator_runtime", f"{PORTS}.decision_audit"}
         | _r("decision", "decision_exchange", "results"), set(),
     ),
-    "coverage": (_r("diagnosis", "identifiers", "masking_diagnosis"), set()),  # ADR-048 packet v4
+    "coverage": (_r("decision_exchange", "diagnosis", "identifiers", "masking_diagnosis"), set()),  # ADR-048 packet v4
     "request": (
         {f"{DECISION_AGENT}.coverage"}
         | _r("capabilities", "context", "decision", "decision_exchange", "diagnosis", "feedback", "identifiers",
-           "invariants", "objectives", "observation", "verification"),  # objectives: ADR-046 packet v3
+           "invariants", "objectives", "observation", "verification", "masking_diagnosis"),  # objectives: ADR-046 packet v3
         set(),
     ),
     "response": (
         {f"{DECISION_AGENT}.request", f"{PORTS}.coordinator_runtime", f"{PORTS}.decision"}
-        | _r("actions", "decision", "decision_exchange", "identifiers", "invariants", "results"),
+        | _r("actions", "decision", "decision_exchange", "identifiers", "invariants", "results", "masking_diagnosis"),
         set(),
     ),
 }  # fmt: skip

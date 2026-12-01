@@ -6,7 +6,10 @@ from dataclasses import dataclass
 from autonomous_mixing.core.records.decision_exchange import ProviderRequestIdentity, canonical_json
 from autonomous_mixing.core.records.identifiers import VersionRef
 from autonomous_mixing.core.records.invariants import require_instance
-from autonomous_mixing.core.records.masking_diagnosis import ExperimentalMaskingDiagnosisPolicy
+from autonomous_mixing.core.records.masking_diagnosis import (
+    ExperimentalMaskingDiagnosisPolicy,
+    ExperimentalMaskingHypothesisPolicy,
+)
 
 
 @dataclass(frozen=True)
@@ -64,3 +67,24 @@ class DawAgentBinding(ProviderRunBinding):
                     pending.append(child)
             elif isinstance(item, list):
                 pending.extend(item)
+
+
+@dataclass(frozen=True)
+class HypothesisProviderRunBinding(ProviderRunBinding):
+    """Explicit informational-hypothesis interface binding (ADR-050); no runtime composes it yet.
+
+    ``RunRequest`` refuses it until a reviewed increment does. ``mapping_sha256`` pins the model's band mapping, which the
+    policy does not hold; the decision evidence source checks it against its coverage context.
+    """
+
+    diagnosis_policy: ExperimentalMaskingHypothesisPolicy
+    mapping_sha256: str
+
+    def __post_init__(self) -> None:
+        require_instance(self.provider, ProviderRequestIdentity, "provider")
+        require_instance(self.prompt, VersionRef, "prompt")
+        require_instance(self.response_schema, VersionRef, "response schema")
+        require_instance(self.diagnosis_policy, ExperimentalMaskingHypothesisPolicy, "hypothesis diagnosis policy")
+        digest = self.mapping_sha256
+        if not isinstance(digest, str) or len(digest) != 64 or not set(digest) <= set("0123456789abcdef"):
+            raise ValueError("mapping_sha256 must be a lowercase SHA-256 hex digest")
