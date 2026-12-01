@@ -40,6 +40,7 @@ from autonomous_mixing.core.records.daw_export import (
     daw_control_tracks,
     daw_identical_control_tracks,
 )
+from autonomous_mixing.core.records.decision_evidence import DecisionEvidenceRejected, DecisionEvidenceVerified
 from autonomous_mixing.core.records.identifiers import RunId, VersionRef
 from autonomous_mixing.core.records.invariants import require_instance
 from autonomous_mixing.core.records.masking_diagnosis import measurement_policy_of
@@ -85,10 +86,14 @@ def _fl_facts(snapshot, config, *, read_only, transport_factory=None):
         if read_only:
             return None, None, None, str(error)
         raise StoreInUse(f"the FL command journal is unavailable: {error}") from error
-    if snapshot is not None:
-        facts = restart_facts(snapshot, controller)
-    else:
-        facts = orphan_facts(controller, _explained(config))
+    try:
+        if snapshot is not None:
+            facts = restart_facts(snapshot, controller)
+        else:
+            facts = orphan_facts(controller, _explained(config))
+    except BaseException:  # for example orphans that cannot be established: the journal is never left open
+        journal.close()
+        raise
     return journal, controller, facts, None
 
 
@@ -122,6 +127,30 @@ def _open_store(config, run_id, *, read_only):
         raise StoreInUse(f"run {run_id} is in use by another process") from error
     except RunStoreError as error:
         raise RecoveryRefused(f"run store cannot be read: {error}") from error
+
+
+def _own_snapshot(read, run_id: str):
+    """The snapshot of exactly ``run_id``, for ``status`` and both ``recover`` phases, before any FL access.
+
+    Refused: an unavailable snapshot, a store recorded for another run (a copy or a casing variant) and provider decision
+    evidence without its provider binding. These are local consistency checks, never authentication, repair or adoption.
+    """
+    if not isinstance(read, Success):  # e.g. the store became busy after the read-only open: no retry, nothing further
+        raise RecoveryRefused(f"run store snapshot is unavailable: {read.message}")
+    snapshot = read.value
+    if snapshot.run_id.value != run_id:
+        raise RecoveryRefused("stored run ID does not match the requested run ID")
+    request = _recorded_request(snapshot)
+    if (request is None or request.provider_binding is None) and any(
+        isinstance(event.payload, (DecisionEvidenceVerified, DecisionEvidenceRejected)) for event in snapshot.events
+    ):
+        raise RecoveryRefused("provider decision evidence exists without a provider binding")
+    return snapshot
+
+
+def _recorded_request(snapshot) -> RunRequest | None:
+    first = snapshot.events[0].payload if snapshot.events else None
+    return first if isinstance(first, RunRequest) else None
 
 
 SUSPENDED_GUIDANCE = (
@@ -177,12 +206,8 @@ def _status_of(config: DawToolConfig, run_id: str) -> dict:
         read = store.snapshot()
     finally:
         store.close()
-    if not isinstance(read, Success):  # e.g. the store became busy after the read-only open: no retry, nothing further
-        raise RecoveryRefused(f"run store snapshot is unavailable: {read.message}")
-    snapshot = read.value
-    request = (
-        snapshot.events[0].payload if snapshot.events and isinstance(snapshot.events[0].payload, RunRequest) else None
-    )
+    snapshot = _own_snapshot(read, run_id)
+    request = _recorded_request(snapshot)
     journal, controller, facts, fl_problem = _fl_facts(snapshot, config, read_only=True)
     try:
         latest = controller.latest_anchor() if controller is not None else None
@@ -237,6 +262,18 @@ def status(config: DawToolConfig, run_id: str | None) -> list[dict]:
     run_ids = [run_id] if run_id is not None else sorted(p.stem for p in config.run_store_dir.glob("*.sqlite"))
     shown = []
     for name in run_ids:
+        if run_id is None:  # discovered filenames are data, not operator-supplied run IDs
+            try:
+                config.store_path(name)
+            except ConfigError:
+                shown.append(
+                    {
+                        "run_id": name,
+                        "classification": "unavailable",
+                        "explanation": "store filename is not a valid run ID",
+                    }
+                )
+                continue
         try:
             shown.append(_status_of(config, name))
         except StoreInUse as error:
@@ -257,16 +294,18 @@ def status(config: DawToolConfig, run_id: str | None) -> list[dict]:
 def _view(config, run_id, *, read_only, transport_factory=None):
     """(view or suspension, fingerprint, store, FL journal, controller); the caller closes what it receives."""
     store = _open_store(config, run_id, read_only=read_only) if run_id is not None else None
+    journal = None
     try:
-        snapshot = store.snapshot().value if store is not None else None
+        snapshot = _own_snapshot(store.snapshot(), run_id) if store is not None else None
         journal, controller, facts, problem = _fl_facts(snapshot, config, read_only=read_only,
                                                         transport_factory=transport_factory)  # fmt: skip
         if facts is None:
             facts = DawRestartFacts(None, (), (), False)
         view = run_view(snapshot, facts) if snapshot is not None else orphan_view(facts)
     except BaseException:
-        if store is not None:
-            store.close()
+        for item in (store, journal):
+            if item is not None:
+                item.close()
         raise
     return view, store, snapshot, journal, controller
 
