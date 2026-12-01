@@ -60,6 +60,7 @@ One file per decision, named `NNNN-short-title.md`. Accepted ADRs are not edited
 | [050](0050-informational-hypotheses-in-the-decision-interface.md) | Informational hypotheses in the decision interface (Increment A) | 2026-11-30 | Proposed; runtime activation pending |
 | [051](0051-owned-hypothesis-runtime-composition.md) | Owned hypothesis runtime composition (Increment B1) | 2026-12-01 | Proposed; extends ADR-041/042/046/048 to 050; no CLI selection |
 | [052](0052-exploratory-proposals-and-technical-retention.md) | Exploratory proposals and technical retention (E1) | 2026-12-01 | Proposed; revises ADR-046/049/050/051 for explicitly exploratory runs |
+| [053](0053-checked-reasoning-instructions.md) | Checked reasoning instructions (prompt v7) | 2026-12-01 | Proposed; instruction text only |
 
 ## Template
 

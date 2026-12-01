@@ -207,7 +207,7 @@ def test_the_packet_binding_includes_the_objectives():
 
 
 def test_versions_and_prompt_state_the_objective_path_and_its_labelling():
-    assert (PROMPT.version, RESPONSE_SCHEMA.version, PACKET_SCHEMA.version) == ("6", "4", "6")
+    assert (PROMPT.version, RESPONSE_SCHEMA.version, PACKET_SCHEMA.version) == ("7", "4", "6")
     for phrase in ("approved objective", "addressed_objective", "objective-driven engineering", "not a diagnosed",
                    "limited assumption"):  # fmt: skip
         assert phrase in SYSTEM, phrase

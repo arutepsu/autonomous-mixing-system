@@ -128,7 +128,7 @@ def variants(exchange):
 
 
 def test_the_interface_versions_are_new():
-    assert (PACKET_SCHEMA.version, PROMPT.version, RESPONSE_SCHEMA.version) == ("6", "6", "4")
+    assert (PACKET_SCHEMA.version, PROMPT.version, RESPONSE_SCHEMA.version) == ("6", "7", "4")
     assert "propose_exploratory_action" in RESPONSE_JSON_SCHEMA and "propose_exploratory_action" in SYSTEM
 
 
@@ -154,6 +154,23 @@ def test_the_model_text_permits_a_trial_under_uncertainty_without_promising_anyt
         assert phrase in text, phrase
     assert "never an action basis" not in json.dumps(recorded["packet"]) + SYSTEM
     assert "confidence" not in recorded["packet"]["semantics"]["exploratory"]
+
+
+def test_the_complete_request_asks_for_checked_reasoning_without_a_new_condition(recorded):
+    request = request_for(recorded)
+    system = json.loads(request.request_text)["system"]
+    for phrase in ("keep apart what was measured, what you assume and what is your musical judgement",
+                   "moves each numerical relationship you rely on in the direction you claim",
+                   "such as a combined level or peak, as an assumption",
+                   "Explain the chosen amount as well as its direction",
+                   "do not claim a minimum useful, audible or measurable step that is not supplied",
+                   "Guard outcomes are predictions until they are measured after the fresh export",
+                   "not further conditions for a proposal, and no_change and abstain remain normal choices",
+                   "take every guard into account"):  # fmt: skip
+        assert system.count(phrase) == 1, phrase
+    assert "every producer constraint, guard and budget" not in request.request_text
+    assert "never claim that they will pass before the fresh export" in system  # the exploratory sentence stays
+    assert request.prompt == PROMPT
 
 
 def test_the_schema_variant_has_exact_references_and_no_problem_or_objective(recorded):

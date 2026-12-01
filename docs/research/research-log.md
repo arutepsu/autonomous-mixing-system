@@ -3451,3 +3451,11 @@ Reasoning weaknesses: case-003 says raising Bass brings it closer to Kick, altho
 Offline verification: frozen hashes, exact rebuild, reparse with recorded IDs and gate recomputation agree; nine audit phases; 55 original files unchanged; no file contains the credential. The first verification run failed because the check supplied one recorded ID where two are needed; it was corrected without touching responses. Results: evaluation/e2-ht02-no-hypothesis-v002/RESULT.md and postcall-verification.json. Production code unchanged; changes remain uncommitted.
 
 Open questions: whether the direction change repeats under repeated calls in both conditions, and why the proposed amount never varies.
+
+## 2026-12-01 — Checked reasoning instructions, prompt v7 (ADR-053, uncommitted)
+
+After the E2 observations the owner approved exact wording for two edits of the system prompt. It now asks for measurement, assumption and judgement to be kept apart, for the direction of claimed numerical relationships to be checked, for the amount to be explained without an unsupplied minimum step, and for guard outcomes to be treated as predictions; no change and abstention stay normal. No rejection rule, threshold, response field, preferred direction, HT02 example or second agent. Packet, glossary and response schema are unchanged; runs under prompt v6 stay readable and are not continued, and results must not be pooled.
+
+Tests first: the four pinned versions and a new test over the complete built request failed (5 failures), then passed; the implemented text equals the approved wording exactly. Afterwards 1,584 affected unit and architecture tests passed. No provider call, live MIDI or dataset change. The earlier experiment records were not touched; the scripts that pin the v6 source stop on this one and need a checkout of 1ed68f9. The instructions are sent; whether the model follows them is not established.
+
+Final verification of prompt v7: one full run passed 8,252 tests, 4 skipped, no failures (exit 0), in 515.16 s; documentation was edited while it ran. Afterwards only a comment in one new test line was removed for the formatter, and that file passed again (55 tests). Lint, formatting, lock consistency and `git diff --check` passed. Everything remains uncommitted.

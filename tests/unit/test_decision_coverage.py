@@ -236,7 +236,7 @@ def test_options_candidates_and_the_response_schema_are_unchanged_by_coverage(ru
     assert one["diagnosis"]["problem_candidates"] == two["diagnosis"]["problem_candidates"]
     assert response_schema_for(first) == response_schema_for(second)
     assert masking(two)["assessment"] is None
-    assert (PACKET_SCHEMA.version, PROMPT.version, RESPONSE_SCHEMA.version) == ("6", "6", "4")
+    assert (PACKET_SCHEMA.version, PROMPT.version, RESPONSE_SCHEMA.version) == ("6", "7", "4")
 
 
 def test_coverage_never_adds_an_alias_that_can_be_cited(run):
