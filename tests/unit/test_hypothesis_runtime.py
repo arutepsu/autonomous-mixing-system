@@ -470,7 +470,9 @@ def test_an_approved_objective_is_suspended_and_accepted_in_process(tmp_path):
     assert len(writes(setup)) == 1 and len(setup.provider.calls) == 1
     text = describe_outcome(report, run_id="run-1", tool_path="tool.json")
     assert "objective-driven engineering action" in text and "not a masking correction" in text
-    assert "improved" not in text and "fault" not in text
+    label = "interaction hypotheses in this run are informational: not diagnosed faults and never an action basis"
+    assert text.count(label) == 1  # B2: the only mention of a fault is its denial
+    assert "improved" not in text and "fault" not in text.replace(label, "")
 
 
 @pytest.mark.parametrize("case, code", [
@@ -1207,21 +1209,11 @@ def test_continue_names_the_reason_of_an_unusable_local_store(tmp_path, mode, mo
     assert code == 4 and made == [] and "decision audit" in err and "no provider call or fader write" in err
 
 
-# --- boundary: nothing in the operator surface selects the mode ------------------------------------------------------------
+# --- boundary: no command-line option selects the mode ---------------------------------------------------------------------
 
 
-def test_no_run_file_or_cli_surface_selects_the_mode(tmp_path):
-    from run_config_support import run_config_data, write_run_config
-
-    from autonomous_mixing.drivers.daw_runtime import ConfigError, load_run_config
-
+def test_no_command_line_option_selects_the_mode():
+    """Only a run file of schema 3 declares it (B2, ``test_hypothesis_cli.py``); no command takes it."""
     for command in ("start", "continue"):
         with pytest.raises(SystemExit):
             main(["daw", command, "--diagnosis-mode", MODE])
-    setup = Setup(tmp_path)
-    data = {**run_config_data(setup), "diagnosis_mode": MODE}
-    with pytest.raises(ConfigError, match="diagnosis_mode"):
-        load_run_config(write_run_config(setup, data), setup.config)
-    data = {**run_config_data(setup), "schema": 3}
-    with pytest.raises(ConfigError, match="schema"):
-        load_run_config(write_run_config(setup, data), setup.config)

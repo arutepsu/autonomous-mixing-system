@@ -64,7 +64,9 @@ from autonomous_mixing.core.records.verification_assessment import ConditionMeas
 from autonomous_mixing.core.records.verification_evidence import MeasurementDefinition, SourceRequirement
 
 SCHEMA = 1
-RUN_SCHEMAS = (1, 2)  # run file: schema 2 adds the explicit objective_approvals list (ADR-046)
+RUN_SCHEMAS = (1, 2, 3)  # run file: 2 adds objective_approvals (ADR-046); 3 also adds diagnosis_mode (ADR-051)
+SCREENED_MODE, HYPOTHESIS_MODE = "screened", "interaction_hypotheses"
+DIAGNOSIS_MODES = (SCREENED_MODE, HYPOTHESIS_MODE)  # ADR-051: closed; a run's recorded binding type is its mode
 TOOL_SCHEMAS = (1, 2)  # tool configuration: schema 2 adds the explicit daw_profile selection
 _RUN_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
@@ -455,7 +457,7 @@ class DeclaredDefinition:
 
 @dataclass(frozen=True)
 class DawRunConfig:
-    """Driver-local, validated run declaration (schema 1). Everything is explicit; nothing has a default.
+    """Driver-local, validated run declaration. Everything is explicit; nothing has a default.
 
     ``run`` and ``session`` map envelope names to decoded core records (driver-local data, not core records).
     """
@@ -470,8 +472,9 @@ class DawRunConfig:
     provider: ClaudeConfig
     max_evidence_bytes: int
     max_audit_record_bytes: int
-    # ADR-046: producer-approved objectives (run-file schema 2); empty for schema 1. Frozen by DawAgentRuntime.create.
+    # ADR-046: producer-approved objectives (run-file schemas 2 and 3); empty for schema 1. Frozen by DawAgentRuntime.create.
     objective_approvals: tuple[ApprovedObjective, ...] = ()
+    diagnosis_mode: str = SCREENED_MODE  # ADR-051: declared by run-file schema 3 only
 
     def _request(self, run_id: RunId, tool: DawToolConfig, specification: VersionRef, diagnostics) -> RunRequest:
         run, session = self.run, self.session
@@ -510,9 +513,10 @@ class DawRunConfig:
 
 
 def load_run_config(path: Path, tool: DawToolConfig) -> DawRunConfig:
-    """Read, validate and decode a run file (schema 1 or 2) against the tool configuration ``tool``.
+    """Read, validate and decode a run file (schema 1 to 3) against the tool configuration ``tool``.
 
-    Schema 2 requires the explicit ``objective_approvals`` list (ADR-046; it may be empty); schema 1 refuses that key.
+    Schemas 2 and 3 require the explicit ``objective_approvals`` list (ADR-046; it may be empty); schema 1 refuses that
+    key. Schema 3 also requires ``diagnosis_mode`` (ADR-051); schemas 1 and 2 refuse it and stay screened.
 
     Raises ``ConfigError`` naming the key path; nothing is written and no device or provider is contacted.
     """
@@ -529,11 +533,17 @@ def load_run_config(path: Path, tool: DawToolConfig) -> DawRunConfig:
         raise ConfigError(f"schema: must be one of {RUN_SCHEMAS}")
     if schema == 1 and isinstance(raw_top, dict) and "objective_approvals" in raw_top:
         raise ConfigError("objective_approvals: not allowed in schema 1 (use schema 2)")
-    if schema == 2 and "objective_approvals" not in raw_top:
-        raise ConfigError("objective_approvals: missing (required by schema 2; an empty list declares none)")
-    data = _envelope(raw_top, "", _TOP if schema == 1 else (*_TOP, "objective_approvals"))
+    if schema != 1 and "objective_approvals" not in raw_top:
+        raise ConfigError(f"objective_approvals: missing (required by schema {schema}; an empty list declares none)")
+    if schema != 3 and "diagnosis_mode" in raw_top:
+        raise ConfigError(f"diagnosis_mode: not allowed in schema {schema}, which is always screened (use schema 3)")
+    keys = {1: _TOP, 2: (*_TOP, "objective_approvals"), 3: (*_TOP, "objective_approvals", "diagnosis_mode")}
+    data = _envelope(raw_top, "", keys[schema])
+    mode = data.get("diagnosis_mode", SCREENED_MODE)
+    if not isinstance(mode, str) or mode not in DIAGNOSIS_MODES:
+        raise ConfigError(f"diagnosis_mode: must be one of {DIAGNOSIS_MODES}")
     approvals = ()
-    if schema == 2:
+    if schema != 1:
         approvals = _records(data["objective_approvals"], "objective_approvals", ApprovedObjective, nonempty=False)
         conditions = [a.condition_id for a in approvals]
         if len(set(conditions)) != len(conditions):
@@ -617,5 +627,5 @@ def load_run_config(path: Path, tool: DawToolConfig) -> DawRunConfig:
         path, run, tuple(definitions), tuple(measurements), session, preparation, frozenset(alignments), claude,
         _positive_int(limits["max_evidence_bytes"], "limits.max_evidence_bytes"),
         _positive_int(limits["max_audit_record_bytes"], "limits.max_audit_record_bytes"),
-        approvals,
+        approvals, mode,
     )  # fmt: skip

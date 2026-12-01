@@ -147,3 +147,7 @@ Status review-fix verification (2026-12-01): 37 focused status tests passed with
 ## Pre-B2 recovery identity fix (2026-12-01, uncommitted)
 
 The open copied-store recovery issue is closed: both recovery phases refuse an unavailable snapshot, another run's store and provider evidence without its binding, before FL access, and release what they opened. Status and recovery share one check. Details and limits are in ADR-051's recovery follow-up. Run-file and CLI selection (B2) are untouched and no live recovery is authorized.
+
+## 13. B2 outcome (2026-12-01; uncommitted)
+
+Implemented as in section 4: schema 3 with a closed required `diagnosis_mode` and required, possibly empty `objective_approvals`; older schemas screened and unchanged; `daw start` forwards the selection; `daw continue` follows the recorded binding; one informational label. Deviations: the runtime-create keyword already existed from B1; the mode constants moved to `daw_runtime` to avoid a second list; a B1 test that pinned the absence of any run-file selection now pins only the absence of a command-line option, and another excludes the new label from its "no fault wording" check. No other module, record or schema changed. Increment C stays separate and unauthorized.

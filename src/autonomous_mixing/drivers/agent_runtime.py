@@ -81,6 +81,9 @@ from autonomous_mixing.core.records.run_report import RunSuspended
 from autonomous_mixing.core.records.verification import MetricSelector
 from autonomous_mixing.core.records.verification_evidence import MeasurementDefinition
 from autonomous_mixing.drivers.daw_runtime import (
+    DIAGNOSIS_MODES,
+    HYPOTHESIS_MODE,
+    SCREENED_MODE,
     ConfigError,
     DawToolConfig,
     SystemClock,
@@ -91,8 +94,6 @@ from autonomous_mixing.drivers.decision_evidence import ConfiguredDecisionEviden
 from autonomous_mixing.drivers.diagnosis_runtime import ConfiguredDiagnosisSource
 
 OWNED_BINDINGS = (DawAgentBinding, DawHypothesisAgentBinding)  # exact types a recorded run may be reopened with
-SCREENED_MODE, HYPOTHESIS_MODE = "screened", "interaction_hypotheses"
-DIAGNOSIS_MODES = (SCREENED_MODE, HYPOTHESIS_MODE)  # ADR-051: closed; a run's recorded binding type is its mode
 
 
 class RuntimeRefusal(ValueError):

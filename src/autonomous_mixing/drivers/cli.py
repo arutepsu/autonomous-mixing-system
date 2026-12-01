@@ -94,7 +94,7 @@ def _add_daw(sub) -> None:
     # (Python 3.11 default: '^-\d+$|^-\d*\.\d+$'); this parser has no option that looks like a negative number.
     start._negative_number_matcher = re.compile(r"^-(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?$")
     start.add_argument("--config", required=True, help="the tool configuration (stores, FL journal, MIDI, roots)")
-    start.add_argument("--run-config", required=True, help="the run configuration (schema 1, ADR-043)")
+    start.add_argument("--run-config", required=True, help="the run configuration (schemas 1 to 3, ADR-043/046/051)")
     start.add_argument("--run-id", required=True, help="a new run ID: 1-64 letters, digits, '-' or '_'")
     start.add_argument("--accept-current-fader", nargs=2, metavar=("NORMALIZED", "DB"),
                        help="first session only: repeat the fresh reading shown by a previous attempt exactly")  # fmt: skip

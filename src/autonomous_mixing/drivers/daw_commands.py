@@ -52,6 +52,8 @@ from autonomous_mixing.core.records.run_restart import DawRestartFacts, Operator
 from autonomous_mixing.core.records.run_trace import DispatchIntent, TraceAppended
 from autonomous_mixing.core.records.termination import TerminationReason
 from autonomous_mixing.drivers.daw_runtime import (
+    HYPOTHESIS_MODE,
+    SCREENED_MODE,
     ConfigError,
     DawRunConfig,
     DawToolConfig,
@@ -182,7 +184,7 @@ def _provider(binding) -> dict:
         "parameters": json.loads(identity.parameters),
         "prompt": _ref(binding.prompt),
         "response_schema": _ref(binding.response_schema),
-        "diagnosis_mode": "interaction_hypotheses" if hypotheses else "screened",
+        "diagnosis_mode": HYPOTHESIS_MODE if hypotheses else SCREENED_MODE,
         "diagnosis_method": _ref(policy.method),
         "prepared_plan_sha256": measurement_policy_of(policy).measurement_plan.prepared_digest,
     }
@@ -612,6 +614,7 @@ def start(config: DawToolConfig, run: DawRunConfig, run_id: str, accept: DawFade
             max_audit_record_bytes=run.max_audit_record_bytes, known_alignments=run.known_alignments, clock=clock,
             identities=identities, provider_transport_factory=provider_transport_factory,
             fl_transport_factory=fl_transport_factory, objective_approvals=run.objective_approvals,
+            diagnosis_mode=run.diagnosis_mode,
         )  # fmt: skip
     except (ConfigError, RuntimeRefusal):
         raise
@@ -744,6 +747,17 @@ _OBJECTIVE_LABEL = (
 )
 
 
+_HYPOTHESIS_LABEL = (
+    "  interaction hypotheses in this run are informational: not diagnosed faults and never an action basis"
+)
+
+
+def _labels(result) -> list[str]:
+    """The run's fixed labels, from its recorded binding and trace only (ADR-046, ADR-051)."""
+    hypotheses = isinstance(result.request.provider_binding, HypothesisProviderRunBinding)
+    return ([_HYPOTHESIS_LABEL] if hypotheses else []) + ([_OBJECTIVE_LABEL] if _objective_driven(result) else [])
+
+
 def _objective_driven(result) -> bool:
     """ADR-046: whether the recorded trace routed an objective-driven proposal (admitted or not established)."""
     from autonomous_mixing.core.records.decision import ProposeObjectiveAction
@@ -777,8 +791,7 @@ def describe_outcome(result: RunReport | RunSuspended, *, run_id: str, tool_path
                  f"  acceptances: {len(result.trace.acceptances)}",
                  f"  authoritative: {_authority(payload.accepted)}",
                  f"  awaiting export of the write by command {payload.write.command_id}"]  # fmt: skip
-        if _objective_driven(result):
-            lines.append(_OBJECTIVE_LABEL)
+        lines += _labels(result)
         lines += _control_lines(result)
         return "\n".join(lines + _instructions(result, run_id=run_id, tool_path=tool_path))
     run = result.final_run
@@ -787,8 +800,7 @@ def describe_outcome(result: RunReport | RunSuspended, *, run_id: str, tool_path
         lines.append(f"  {run.termination_explanation}")
     if run.termination_reason is TerminationReason.CANDIDATE_CRITERIA_MET:
         lines.append("  engineering criteria only, not a quality judgement")
-    if _objective_driven(result):
-        lines.append(_OBJECTIVE_LABEL)
+    lines += _labels(result)
     lines += ["recorded state:", f"  {_usage_line(run.usage, limits)}",
               f"  acceptances: {len(result.trace.acceptances)}",
               f"  authoritative: {_authority(result.authoritative)}",
