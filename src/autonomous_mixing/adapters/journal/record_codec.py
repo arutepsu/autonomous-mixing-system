@@ -74,11 +74,22 @@ def encode(value: object) -> object:
 
 
 def decode(data: object) -> object:
-    """Rebuild a value from its canonical form through the record constructors; raises ``ValueError``."""
+    """Rebuild a value from its canonical form through the record constructors; raises ``ValueError``.
+
+    Too deeply nested data, also inside a text a constructor parses, is such an error: a damaged store is refused by
+    its reader (which then releases it) and never escapes as an interpreter error (review fix 2026-12-01).
+    """
+    try:
+        return _decode(data)
+    except RecursionError as error:
+        raise ValueError("the stored data is nested too deeply") from error
+
+
+def _decode(data: object) -> object:
     if data is None or isinstance(data, (bool, str, int, float)):
         return data
     if isinstance(data, list):
-        return tuple(decode(item) for item in data)
+        return tuple(_decode(item) for item in data)
     if not isinstance(data, dict):
         raise ValueError("not a canonical record form")
     keys = set(data)
@@ -89,7 +100,7 @@ def decode(data: object) -> object:
                 raise ValueError("a stored datetime lost its offset")
             return moment
         if keys == {"$fs"}:
-            return frozenset(decode(item) for item in data["$fs"])
+            return frozenset(_decode(item) for item in data["$fs"])
         if keys == {"$e", "v"}:
             cls = _TYPES.get(data["$e"])
             if cls is None or not issubclass(cls, Enum):
@@ -102,7 +113,7 @@ def decode(data: object) -> object:
             names = {f.name for f in dataclasses.fields(cls) if f.init}
             if set(data["f"]) != names:
                 raise ValueError(f"stored fields of {data['$t']} differ from the record's")
-            return cls(**{name: decode(value) for name, value in data["f"].items()})
+            return cls(**{name: _decode(value) for name, value in data["f"].items()})
     except (TypeError, KeyError) as error:
         raise ValueError(f"invalid canonical record form: {error}") from error
     raise ValueError("not a canonical record form")
@@ -114,4 +125,8 @@ def dumps(data: object) -> str:
 
 
 def loads(text: str) -> object:
-    return json.loads(text)
+    """The JSON value of ``text``; raises ``ValueError``, also for text nested too deeply to parse."""
+    try:
+        return json.loads(text)
+    except RecursionError as error:
+        raise ValueError("the stored text is nested too deeply") from error

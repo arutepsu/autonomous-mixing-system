@@ -50,7 +50,11 @@ def _reject_constant(value):
 
 
 def _loads(value):
-    return json.loads(value, parse_constant=_reject_constant)
+    """Strict JSON; text nested too deeply to parse is a ``ValueError`` like any other invalid text."""
+    try:
+        return json.loads(value, parse_constant=_reject_constant)
+    except RecursionError as error:
+        raise ValueError("the journaled text is nested too deeply") from error
 
 
 def _dumps(value):

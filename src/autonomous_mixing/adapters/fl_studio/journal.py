@@ -102,14 +102,25 @@ def _ledger_fingerprint(kind, entry_id, subject, record):
 
 
 def _dumps(value):
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False, ensure_ascii=True)
+    try:
+        return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False, ensure_ascii=True)
+    except RecursionError as error:
+        raise ValueError("the journaled value is nested too deeply") from error
+
+
+def _parsed(text):
+    """The JSON value of a stored row's text; ``ValueError`` for anything else, also text nested too deeply."""
+    try:
+        return json.loads(text)
+    except RecursionError as error:
+        raise ValueError("the journaled text is nested too deeply") from error
 
 
 def _identity(command_id, request, command, kind="apply"):
     """Parsed request, parsed wire command and conversion of one command row; fails closed on any mismatch."""
     try:
-        data = json.loads(request)
-        wire = json.loads(command)
+        data = _parsed(request)
+        wire = _parsed(command)
         if type(data["v"]) is not int or data["v"] != 1:
             raise ValueError("unknown request schema")
         if kind == "apply":
@@ -194,6 +205,9 @@ class SqliteCommandJournal:
         except (sqlite3.Error, JournalError, ValueError) as error:
             self.close()
             raise JournalError("cannot initialize command journal: " + str(error)) from error
+        except BaseException:  # any other failure also never leaves the database held
+            self.close()
+            raise
 
     def _open_read_only(self, path: Path, session_key: str) -> None:
         if not isinstance(path, Path) or not path.is_absolute() or not path.is_file():
@@ -216,6 +230,9 @@ class SqliteCommandJournal:
         except (sqlite3.Error, JournalError, ValueError) as error:
             self.close()
             raise JournalError("cannot open command journal read-only: " + str(error)) from error
+        except BaseException:  # any other failure also never leaves the database open
+            self.close()
+            raise
 
     # --- schema --------------------------------------------------------------------------------------------------
 
@@ -283,7 +300,7 @@ class SqliteCommandJournal:
             if kind not in _LEDGER_KINDS or _ledger_fingerprint(kind, entry_id, subject, record) != digest:
                 raise JournalError("invalid command ledger row")
             try:
-                parsed = json.loads(record)
+                parsed = _parsed(record)
             except ValueError as error:
                 raise JournalError("invalid command ledger record") from error
             if not isinstance(parsed, dict):
@@ -710,13 +727,13 @@ class SqliteCommandJournal:
         restore = data["restore"]
         if load_grant(grant_json).operation is not BudgetOperation.RECOVERY_OPERATION:
             raise JournalRefusal("agreement", "a restoration is charged only as a recovery operation")
-        charge_record = _dumps(json.loads(grant_json))
+        charge_record = _dumps(_parsed(grant_json))
         with self._transaction():
             if self._id_used(command_id) or self._id_used(authorization_id):
                 raise JournalRefusal("duplicate_id_conflict", "the recovery or authorization ID was already used")
             if restore["authorization"]["authorization_id"] != authorization_id or _dumps(
                 restore["authorization"]["budget_grant"]
-            ) != _dumps(json.loads(grant_json)["grant"]):
+            ) != _dumps(_parsed(grant_json)["grant"]):
                 raise JournalRefusal("agreement", "the charge does not belong to this request's authorization")
             rows = self._rows()
             target = restore["authorization"]["target"]
