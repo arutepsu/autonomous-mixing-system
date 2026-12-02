@@ -23,6 +23,7 @@ from autonomous_mixing.core.records.daw_control import (
     DawInspection,
     DawInspectRequest,
     DawNoWrite,
+    DawTwoWayControlProfile,
     daw_change_rejection,
     daw_cut_rejection,
     daw_state_rejection,
@@ -169,6 +170,12 @@ def daw_gain_bounds(
     neither endpoint nor the midpoint is permitted, ``None`` is returned: conservative, and only possible when
     the whole window is within float rounding of being empty. The result is exact for an observed fader equal
     to the confirmed one; drift within tolerance can still change the gate's decision at an endpoint.
+
+    A ``DawTwoWayControlProfile`` (ADR-055) also has a boost window ``[c + minimum_boost, c + maximum_boost]``,
+    intersected the same way and made consistent the same way. If both windows are non-empty the result is their
+    hull, which contains the current gain and the refused gap of changes smaller than the minimum: one interval is all
+    the capability view can carry, so the run's protocol statement discloses the gap. Cut-only profiles compute only
+    the cut window, exactly as before.
     """
     require_instance(profile, DawControlProfile, "profile")
     require_instance(state, DawTrackState, "state")
@@ -184,18 +191,35 @@ def daw_gain_bounds(
     g0, f0 = binding.baseline_gain_db, binding.baseline_fader.db
     try:
         current = require_finite_result(lambda: g0 + (confirmed.db - f0), "DAW current application gain")
-        low = max(
-            permission.minimum_db,
-            require_finite_result(lambda: current - profile.maximum_cut_db, "DAW lowest cut"),
-            require_finite_result(lambda: g0 + (profile.fader_db_range.minimum - f0), "DAW range floor"),
-        )
-        high = min(
-            permission.maximum_db,
-            require_finite_result(lambda: current - profile.minimum_cut_db, "DAW smallest cut"),
-            require_finite_result(lambda: g0 + (profile.fader_db_range.maximum - f0), "DAW range ceiling"),
-        )
+        floor = require_finite_result(lambda: g0 + (profile.fader_db_range.minimum - f0), "DAW range floor")
+        ceiling = require_finite_result(lambda: g0 + (profile.fader_db_range.maximum - f0), "DAW range ceiling")
+        cut = (
+            max(permission.minimum_db, require_finite_result(lambda: current - profile.maximum_cut_db, "DAW lowest cut"),
+                floor),
+            min(permission.maximum_db, require_finite_result(lambda: current - profile.minimum_cut_db,
+                                                             "DAW smallest cut"), ceiling),
+        )  # fmt: skip
+        boost = None
+        if isinstance(profile, DawTwoWayControlProfile):  # ADR-055: a second window above the current gain
+            boost = (
+                max(permission.minimum_db, require_finite_result(lambda: current + profile.minimum_boost_db,
+                                                                 "DAW smallest boost"), floor),
+                min(permission.maximum_db, require_finite_result(lambda: current + profile.maximum_boost_db,
+                                                                 "DAW largest boost"), ceiling),
+            )  # fmt: skip
     except OverflowError:
         raise ValueError("DAW gain bounds must be finite and representable as floats") from None
+    cut_window = _window(binding, confirmed, profile, *cut)
+    if boost is None:
+        return cut_window
+    boost_window = _window(binding, confirmed, profile, *boost)
+    if cut_window is None or boost_window is None:
+        return cut_window or boost_window
+    return GainBounds(cut_window.minimum_db, boost_window.maximum_db)  # the hull: it contains the refused gap
+
+
+def _window(binding, confirmed, profile: DawControlProfile, low: float, high: float) -> GainBounds | None:
+    """One contiguous permitted window, its endpoints made consistent with the gate (see ``daw_gain_bounds``)."""
     if low > high:
         return None
     low_ok = _endpoint_permitted(binding, confirmed, low, profile)

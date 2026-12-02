@@ -180,13 +180,16 @@ def test_ht01_and_ht02_device_sessions_are_independent():
     assert answer(d, h2, history, probe("ht02_first_00", START, 0))["status"] == "applied"
 
 
-def test_ht02_has_no_production_conversion():
-    with pytest.raises(p.ProtocolError):
-        p.set_gain_db_command("ht02_db_00000", TITLE, 5, "Bass", START["normalized"], START["db"], -1.0)
-    with pytest.raises(p.ProtocolError):
-        p.set_gain_db_command("ht02_db_00001", TITLE, 5, "Bass", START["normalized"], START["db"], 1.0)
-    with pytest.raises(p.ProtocolError):
-        p.restore_gain_command("ht02_restore_0", TITLE, 5, "Bass", 0.9, h_db(0.9), START["normalized"], START["db"])
+def test_the_calibration_plan_itself_grants_no_production_write():
+    """Revised by S2 (ADR-055): HT02 now has a production conversion, but only for [0.80, 0.995]; the calibration's
+    staging points and targets outside the approved range still grant nothing."""
+    for staging in p.HT02_STAGING:
+        with pytest.raises(p.ProtocolError):
+            p.set_gain_db_command("ht02_db_00000", TITLE, 5, "Bass", staging, h_db(staging), -0.5)
+        with pytest.raises(p.ProtocolError):
+            p.restore_gain_command("ht02_restore_0", TITLE, 5, "Bass", 0.9, h_db(0.9), staging, h_db(staging))
+    with pytest.raises(p.ProtocolError):  # +2.5 dB from the start would leave the approved range
+        p.set_gain_db_command("ht02_db_00001", TITLE, 5, "Bass", START["normalized"], START["db"], 2.5)
 
 
 # --- runner and evaluator ------------------------------------------------------------------------------------------

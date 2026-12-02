@@ -521,6 +521,8 @@ def test_daw_control_contract_signatures_unions_and_codes():
         "DRIFT",
         "GAIN_INCREASE_UNSUPPORTED",
         "CUT_OUT_OF_BOUNDS",
+        "BOOST_OUT_OF_BOUNDS",  # ADR-055, two-way profiles only
+        "CHANGE_BELOW_MINIMUM",  # ADR-055, two-way profiles only
         "START_OUT_OF_RANGE",
         "TARGET_OUT_OF_RANGE",
     ]

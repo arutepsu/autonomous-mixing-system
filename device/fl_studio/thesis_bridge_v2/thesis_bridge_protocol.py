@@ -183,6 +183,17 @@ HT01_CONVERSION_RANGE = HT01_RANGE
 HT01_CONVERSION_SCOPE = {"project_title": HT01_TITLE, "insert": HT01_INSERT, "fl_version": HT01_BUILD,
                          "api": HT01_API}  # fmt: skip
 
+# Third calibrated conversion (HT02 S2 plan 2026-12-02, ADR-055): the same curve H, accepted by the live run
+# ht02cal20261202a of plan ht02-mixer-cal-v1 (verdict H_accepted at the sampled points) for normalized [0.80, 0.995]
+# on exactly this title, insert, build and API, compared exactly. The only two-way conversion: a set_gain_db change
+# may be a cut or a boost of DB_CHANGE_MAGNITUDE dB. Existing conversions stay cut-only (DB_CUT_RANGE).
+HT02_CONVERSION_ID = "fl-mixer-h125-ht02-v1"
+HT02_CONVERSION_PLAN = HT02_PLAN_ID
+HT02_CONVERSION_RANGE = HT02_RANGE
+HT02_CONVERSION_SCOPE = {"project_title": HT02_TITLE, "insert": HT02_INSERT, "fl_version": HT02_BUILD,
+                         "api": HT02_API}  # fmt: skip
+DB_CHANGE_MAGNITUDE = (0.1, 3.0)  # |requested change| in dB for the two-way conversion, inclusive
+
 _ID = re.compile(r"[A-Za-z0-9_-]{8,64}")
 _INSPECT_OBSERVED = {"project_title", "fl_version", "api", "insert", "gain"}
 _WRITE_OBSERVED = {"project_title", "fl_version", "api", "insert", "before", "after", "db_change", "replayed"}
@@ -313,6 +324,8 @@ def conversion_for_scope(project_title: str, insert: dict) -> str | None:
         return CONVERSION_ID
     if project_title == HT01_CONVERSION_SCOPE["project_title"] and insert == HT01_CONVERSION_SCOPE["insert"]:
         return HT01_CONVERSION_ID
+    if project_title == HT02_CONVERSION_SCOPE["project_title"] and insert == HT02_CONVERSION_SCOPE["insert"]:
+        return HT02_CONVERSION_ID
     return None
 
 
@@ -322,18 +335,29 @@ def conversion_scope(conversion: str) -> dict:
         return CONVERSION_SCOPE
     if conversion == HT01_CONVERSION_ID:
         return HT01_CONVERSION_SCOPE
+    if conversion == HT02_CONVERSION_ID:
+        return HT02_CONVERSION_SCOPE
     raise ValueError(f"unknown conversion {conversion!r}")
 
 
 def conversion_admits(conversion: str, v: float) -> bool:
     """Whether normalized ``v`` lies in the conversion's calibrated range: the existing one keeps its 1e-9 rounding,
-    HT01 compares exactly."""
+    HT01 and HT02 compare exactly."""
     if conversion == CONVERSION_ID:
         return in_conversion_range(v)
-    if conversion == HT01_CONVERSION_ID:
-        low, high = HT01_CONVERSION_RANGE
+    if conversion in (HT01_CONVERSION_ID, HT02_CONVERSION_ID):
+        low, high = conversion_range(conversion)
         return low <= v <= high
     raise ValueError(f"unknown conversion {conversion!r}")
+
+
+def conversion_range(conversion: str) -> tuple:
+    """The calibrated normalized range of a known conversion."""
+    ranges = {CONVERSION_ID: CONVERSION_RANGE, HT01_CONVERSION_ID: HT01_CONVERSION_RANGE,
+              HT02_CONVERSION_ID: HT02_CONVERSION_RANGE}  # fmt: skip
+    if conversion not in ranges:
+        raise ValueError(f"unknown conversion {conversion!r}")
+    return ranges[conversion]
 
 
 def start_on_curve(gain: dict) -> bool:
@@ -500,19 +524,30 @@ def ht02_probe_command(command_id_: str, expected: dict, step) -> dict:
 
 
 def _validate_db(message: dict) -> None:
-    """Conversion ID and scope, cut bounds, start inside the range and on the curve, the shared target, its range."""
+    """Conversion ID and scope, change bounds, start inside the range and on the curve, the shared target, its range.
+
+    Existing conversions accept cuts only (DB_CUT_RANGE); the HT02 conversion accepts a cut or a boost whose magnitude
+    lies in DB_CHANGE_MAGNITUDE (ADR-055).
+    """
     conversion = message["conversion"]
-    if conversion not in (CONVERSION_ID, HT01_CONVERSION_ID):
-        raise ProtocolError("conversion", f"conversion must be {CONVERSION_ID} or {HT01_CONVERSION_ID}")
+    if conversion not in (CONVERSION_ID, HT01_CONVERSION_ID, HT02_CONVERSION_ID):
+        raise ProtocolError("conversion", f"conversion must be {CONVERSION_ID}, {HT01_CONVERSION_ID} or "
+                                          f"{HT02_CONVERSION_ID}")  # fmt: skip
     if conversion_for_scope(message["project_title"], message["insert"]) != conversion:
         raise ProtocolError("conversion_scope", "the conversion is calibrated only for its project title and insert")
-    span = HT01_CONVERSION_RANGE if conversion == HT01_CONVERSION_ID else CONVERSION_RANGE
+    span = conversion_range(conversion)
+    two_way = conversion == HT02_CONVERSION_ID
     expected = _gain(message["expected"], "expected")
     change = _number(message["intended_db_change"], "intended_db_change")
     target = _number(message["target_normalized"], "target_normalized")
-    low, high = DB_CUT_RANGE
-    if not (_round(change - low) >= 0.0 and _round(high - change) >= 0.0):
-        raise ProtocolError("bounds", f"intended_db_change must lie in [{low}, {high}] dB")
+    if two_way:
+        low, high = DB_CHANGE_MAGNITUDE
+        if not (_round(abs(change) - low) >= 0.0 and _round(high - abs(change)) >= 0.0):
+            raise ProtocolError("bounds", f"|intended_db_change| must lie in [{low}, {high}] dB")
+    else:
+        low, high = DB_CUT_RANGE
+        if not (_round(change - low) >= 0.0 and _round(high - change) >= 0.0):
+            raise ProtocolError("bounds", f"intended_db_change must lie in [{low}, {high}] dB")
     if not conversion_admits(conversion, expected["normalized"]):
         raise ProtocolError("range", f"the starting fader must lie in the calibrated range {span}")
     if not start_on_curve(expected):
@@ -521,7 +556,8 @@ def _validate_db(message: dict) -> None:
         raise ProtocolError("conversion_mismatch", "target_normalized disagrees with the conversion")
     if not conversion_admits(conversion, target):
         raise ProtocolError("range", f"the target must lie in the calibrated range {span}")
-    if not _round(expected["normalized"] - target) > MIN_CUT_EXCLUSIVE:
+    move = abs(expected["normalized"] - target) if two_way else expected["normalized"] - target
+    if not _round(move) > MIN_CUT_EXCLUSIVE:
         raise ProtocolError("bounds", f"the fader must move by more than {MIN_CUT_EXCLUSIVE} (normalized)")
 
 
@@ -533,7 +569,7 @@ def _validate_restore(message: dict) -> None:
     conversion = conversion_for_scope(message["project_title"], message["insert"])
     if conversion is None:
         raise ProtocolError("conversion_scope", "restoration is supported only on the calibrated project and insert")
-    span = HT01_CONVERSION_RANGE if conversion == HT01_CONVERSION_ID else CONVERSION_RANGE
+    span = conversion_range(conversion)
     expected = _gain(message["expected"], "expected")
     target = _gain(message["target"], "target")
     if not conversion_admits(conversion, target["normalized"]):
@@ -583,7 +619,8 @@ def probe_command(command_id_: str, expected_normalized: float, expected_db: flo
 
 def set_gain_db_command(command_id_: str, project_title: str, insert_index: int, insert_name: str,
                         expected_normalized: float, expected_db: float, db_change: float) -> dict:  # fmt: skip
-    """A dB cut; the target is computed here by the shared conversion (the script recomputes and compares).
+    """A dB change (a cut; a cut or boost for HT02); the target is computed here by the shared conversion (the script
+    recomputes and compares).
 
     The conversion follows from the exact title and insert; an uncalibrated scope keeps the existing ID, which
     validation then refuses as ``conversion_scope`` exactly as before.

@@ -2,6 +2,7 @@
 
 import json
 from dataclasses import asdict
+from dataclasses import fields as dataclass_fields
 from enum import Enum
 
 from autonomous_mixing.core.records.actions import Action, SetTrackGain
@@ -17,6 +18,7 @@ from autonomous_mixing.core.records.daw_control import (
     DawInspectRequest,
     DawRange,
     DawRefusalCode,
+    DawTwoWayControlProfile,
     DawUncertainReason,
     DawWriteConfirmed,
     DawWriteOffTarget,
@@ -159,16 +161,31 @@ def load_binding(data) -> DawTrackBinding:
     return _round_trip(record, data, "binding")
 
 
+_TWO_WAY_KEYS = frozenset({"minimum_boost_db", "maximum_boost_db"})
+
+
 def load_profile(data) -> DawControlProfile:
-    """The complete journaled profile; fails unless it serializes back to exactly the journaled dictionary."""
+    """The complete journaled profile; fails unless it serializes back to exactly the journaled dictionary.
+
+    The record type follows only from the exact key set (ADR-055): the cut-only fields give ``DawControlProfile``, those
+    plus both boost limits give ``DawTwoWayControlProfile``; any other set is refused. No default is supplied.
+    """
     try:
+        base = {f.name for f in dataclass_fields(DawControlProfile)}
+        keys = set(data)
+        if keys == base:
+            record_type = DawControlProfile
+        elif keys == base | _TWO_WAY_KEYS:
+            record_type = DawTwoWayControlProfile
+        else:
+            raise ValueError("journaled profile fields are neither the cut-only nor the two-way set")
         fields = dict(data)
         fields["reference"] = VersionRef(**data["reference"])
         fields["build"] = DawBuild(**data["build"])
         fields["conversion"] = VersionRef(**data["conversion"])
         fields["normalized_range"] = DawRange(**data["normalized_range"])
         fields["fader_db_range"] = DawRange(**data["fader_db_range"])
-        record = DawControlProfile(**fields)
+        record = record_type(**fields)
     except (TypeError, KeyError) as error:
         raise ValueError("invalid journaled profile") from error
     return _round_trip(record, data, "profile")

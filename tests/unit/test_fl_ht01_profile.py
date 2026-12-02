@@ -236,8 +236,9 @@ def test_calibration_probe_history_does_not_interact_with_production_writes():
 # --- 5. profile selection --------------------------------------------------------------------------------------------
 
 
-def test_exactly_two_named_profiles_are_supported():
-    assert profiles.PROFILE_NAMES == ("bass-bridge-test-v1", "ht01-live-calibration-v001")
+def test_the_two_cut_only_profiles_keep_their_names_and_order():
+    # Revised by ADR-055 (2026-12-02): a third, two-way HT02 profile follows them (tests/unit/test_ht02_two_way_profile.py).
+    assert profiles.PROFILE_NAMES[:2] == ("bass-bridge-test-v1", "ht01-live-calibration-v001")
     assert profiles.supported_profile("bass-bridge-test-v1", reference=REFERENCE) == profiles.calibrated_profile(
         reference=REFERENCE
     )

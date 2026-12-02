@@ -3681,3 +3681,69 @@ Process error, recorded: a formatting command ran on the whole project instead o
 ## 2026-12-02 — HT02 S1 review fix: malformed plan values
 
 Codex review found a regression in the uncommitted S1 change: a probe whose plan field is a list or object reached a dictionary lookup and raised an uncaught TypeError in the device handler, where HEAD returned invalid_command (no host access or write in either). Added ten test cases first (four failed: [] and {} for HT01 and HT02 probes), then one helper that accepts only a text plan ID, used by the protocol checks, the device and the runner; no broad exception handler. The device protocol copy is byte-identical again. Snapshot repinned (69affcec...). 214 focused tests pass; lint, formatting and git diff --check pass. The review also reports the seven unrelated formatting changes restored; two still show as modified only through line-ending normalization, with no content difference. S1 stays uncommitted for review; nothing installed or run live.
+
+
+## 2026-12-02 — Installed HT02 calibration-only device pair from c5dafb4
+
+After the owner reported committing S1 and asked to proceed, verified clean commit c5dafb44bd8dd92f5afa78f5dcc57a193e6d9124 and identical protocol copies. Backed up the installed device pair in `test/development-data/house-mixing-study-v001/live/HT02/device-installation-001/before/`, verified backup hashes, then copied only device_thesis_bridge.py and thesis_bridge_protocol.py from the committed device folder into the existing Thesis Bridge v2 installation. Both installed hashes match the committed source; installation.json records before/after hashes and times. New device SHA-256 a18180f7cd677e529f596db28847684563aa288b2af91e810335bcf08015fd74; protocol 69affceca9419a16ac9f68e0cdb8639c013757acc3023536354811ab9e266baf.
+
+Only disk installation was performed. No script reload, MIDI command, provider call, project save or calibration run occurred. The loaded device version is not established by matching disk files. Owner reload and a separately authorized fresh read-only inspection remain next; calibration writes and production HT02 control are not authorized.
+
+
+## 2026-12-02 — Fresh read-only HT02 inspection after S1 installation and reload
+
+After the owner reported reloading Thesis Bridge v2 and explicitly authorized one inspection, ran the existing S0 inspector once through commit c5dafb44bd8dd92f5afa78f5dcc57a193e6d9124. Result identity matched HT02 Live Calibration v001, insert 5 Bass, Producer Edition v26.1.7 [build 5654], API 45. Reading normalized 0.9074999997392297 / 3.03476881980896 dB exactly equals HT02_START. Timing: open including settle 0.594 s; send-to-result 0.0 s at the available clock resolution; total 0.594 s. The reported zero does not establish zero transport latency. One inspection, no retry, provider call, fader write or run store. The inspector does not touch either FL journal.
+
+Record: test/development-data/house-mixing-study-v001/live/HT02/s0-inspect-001/result-postinstall-001.json; SHA-256 657ef3f95eb081dbef6dba47c70bdc9df0be167ff865be26c417c162cc13b31f. Installed/repository device hashes matched in its source check. Matching inspection identity/readings alone does not distinguish the old device build from the new calibration-capable one; the inspected pair was installed and the owner reported reload. Calibration was not run and requires separate authorization.
+
+
+## 2026-12-02 — HT02 S1 calibration completed, exact restoration, H_accepted
+
+After the owner approved proceeding following the fresh post-install inspection, ran the reviewed ht02-mixer-cal-v1 sequence once at commit c5dafb44bd8dd92f5afa78f5dcc57a193e6d9124, digest 4df14477e9a5dc1f49bae8bd7eeb89d71d6f91076afe2722345965bad59d62a3. Verified clean source/device/lock, installed/repository hash agreement and absent HT02 guard before starting. Run ID ht02cal20261202a; evidence under test/development-data/house-mixing-study-v001/live/HT02/calibration-001/. One initial inspection, 48 pinned probes, one planned restoration, one final inspection; exit 0, completed and restored_exact true. No provider, retry, production runtime command, project save or export.
+
+Repository evaluator returned H_accepted. A separate calculation over saved read-backs, using the explicit curve expression rather than evaluator computations, agreed: 12 primary points / 24 visits, maximum curve error 2.3941968638752087e-6 dB, maximum normalized target error 4.470348535789981e-10, repeat difference 0.0 dB. All 49 write replies were fresh, readings chained, and restoration/final inspect exactly matched normalized 0.9074999997392297 / 3.03476881980896 dB. The helper closed MIDI and released the guard; verification itself sent no further MIDI commands. Logs, console, execution metadata, evaluation and hashes are preserved.
+
+This validates the sampled points and repeats in this session only. Values between points rely on the curve hypothesis; drift/other sessions were not assessed. The planned operating interval is [0.80, 0.995], excluding staging points. Owner range approval and S2 production-profile design remain separate; no HT02 set_gain_db or restore_gain path was enabled.
+
+
+## 2026-12-02 — HT02 range approved; S2 production-profile plan drafted
+
+Following the successful S1 result, the owner approved the normalized operating range [0.80, 0.995] and moving to S2 planning. Drafted docs/superpowers/plans/2026-12-02-ht02-production-profile-plan.md. The plan keeps old stored profile bytes and cut-only behaviour, proposes a closed HT02 two-way declaration with state-dependent signed bounds, and explicitly requests the minimal record/no-op design before implementation because the existing profile has positive cut-only fields and exact stored field sets. No arbitrary minimum musical step, configurable registry, prompt or detector change is proposed. Installation and live bidirectional checks remain later separately authorized operations. No code change or live operation occurred during planning; documentation is uncommitted.
+
+## 2026-12-02 — HT02 S2 two-way profile: design proposed (not implemented)
+
+At c5dafb4, inspected read-only the DAW profile, change rule, bounds, gate and no-write handling, capability and packet bounds, protocol and device dB path, adapter profile, controller, FL-journal serialization, run-store codec and runtime profile selection. Added a proposed design to docs/superpowers/plans/2026-12-02-ht02-production-profile-plan.md: a DawTwoWayControlProfile subtype with separate boost limits (old records keep fields, tag and meaning; exact-class equality keeps scopes apart); per-direction bound windows from the confirmed state, advertised as one hull; an exact 0.0 change stays DawNoWrite and 0 < |change| < 0.1 dB is refused before dispatch (new code change_below_minimum); the 0.1 dB minimum is justified as a verification limit (twice the 0.05 dB success tolerance, and at least 0.0035 normalized over the range), not a musical step. Also an HT02 conversion with a signed magnitude rule only in the protocol (device copy), with no device-script code change, and key-set dispatch in the FL-journal profile loader with no defaults. Trade-off for the owner: the single-interval packet cannot show the gap; recommended is the hull plus disclosure in the run's protocol statement, without an interface change. Range ends round-trip exactly (0.80, 0.995); an end-to-end endpoint test is specified. No code change, provider call, MIDI, installation or write; plan and log uncommitted.
+
+## 2026-12-02 — HT02 S2 two-way profile implemented (ADR-055; uncommitted, not installed)
+
+After owner approval of the S2 design with gap option (a), implemented it tests first:
+- the DawTwoWayControlProfile subtype; the two-way change rule with the codes boost_out_of_bounds and change_below_minimum; per-direction bound windows advertised as their hull;
+- the HT02 conversion fl-mixer-h125-ht02-v1 with signed magnitudes 0.1 to 3 dB for that conversion only, with no device-script code change;
+- the third profile name ht02-live-calibration-v001; key-set dispatch in the FL-journal profile loader without defaults.
+Cut-only profile encodings, cut-only bounds and existing command bytes were captured from the committed code before the change and pinned unchanged.
+
+Evidence: 75 new tests, plus four existing tests revised deliberately (profile-name list, gate-code list, protocol snapshot 61d0dd01..., and S1's "no production conversion", which S2 supersedes). Seven broken copies were all caught; one further mutant (an unknown key set loaded as cut-only) was equivalent, because the record constructor already refuses extra keys, and a stronger variant was caught. The advertised maximum boost and cut from the calibration start pass gate, wire builder and device without narrowing the declared dB range. Lint and formatting pass. The exact 0.0 change stays DawNoWrite. A gap proposal is a refusal, not a choice, and the run's protocol statement must disclose the 0.1 dB minimum. Simulated contract evidence only; the installed device copy now differs from the repository until a separately authorized reinstallation. ADR-055 added (Proposed); plan and log uncommitted.
+
+## 2026-12-02 — HT02 S2 review corrections: wording, boundary tests, reopen test
+
+Codex review found three points, all addressed (uncommitted; nothing installed or run live).
+
+1. Wording. The claim that 0.1 dB moves the fader "at least 0.0035 normalized" was slightly wrong: +0.1 dB from 0.80 moves 0.0034936. ADR-055 and the plan now say "approximately 0.0035 or more", safely above the device's 0.002 rule, without claiming an exact lower bound. The same wording in the earlier design entry above is corrected by this one.
+2. Boundary tests. The reported boundary coverage was not fully substantiated, so explicit cases were added. Exactly +0.1, -0.1 and +3 dB from a fader at exactly 2.0 dB, and -3 dB from 4.0 dB, so that the resolved change is the boundary value, now pass gate, wire builder and device handler on a simulated host. Values 1e-9 dB outside each limit are refused at the gate.
+3. Reopen test. The reopen test now closes the journal database and opens a new instance, so the two-way profile is decoded from persisted rows before the replay.
+
+Now 83 tests. Three mutants confirm the new tests are effective: a wire maximum of 2.9 dB, a wire minimum of 0.11 dB, and a two-way journal row decoded as cut-only; all were caught. Lint and formatting pass.
+
+
+## 2026-12-02 — S2 re-review: boundaries pass, full suite exposes missing inventory
+
+Independently reviewed the three fixes: precise 0.1/3 dB path tests, actual close/reopen persistence test and corrected approximate movement wording. The 83 new-module tests passed in 7.89 s. Ran one full suite, with complete named failures retained and no source mutation during the run: 8,383 passed, 2 failed, 4 skipped, 1,020.88 s. A definite S2 omission is DawTwoWayControlProfile missing from tests/architecture/test_core_records.py INVENTORY[daw_control]. The other failure was test_run_restart_subprocess.py::test_a_second_process_cannot_open_the_store_until_the_holder_dies, RunStoreBusy when reopening after holder termination; its isolated rerun passed (1 test, 12.11 s). The reason for that full-run-only failure is not established; duration alone does not establish a timing cause. The full suite is not green and must not be reported as passed.
+
+Evidence: test/development-data/house-mixing-study-v001/live/HT02/s2-review-001/full-suite.log and review-result.json. No source or tests changed during review, no installation/live MIDI/provider call performed. Architecture inventory correction and subsequent verification remain before commit.
+
+
+## 2026-12-02 — S2 inventory fixed; architecture and clean full suite pass
+
+At the owner's request, completed the one-line addition of DawTwoWayControlProfile to INVENTORY[daw_control] in tests/architecture/test_core_records.py. The interrupted earlier command had already applied the edit; verified that no prior test suite remained active, then ran architecture checks: 278 passed in 52.04 s. Ran exactly one subsequent full suite, retaining all test names and failures: 8,385 passed, 4 skipped, no failures, 628.33 s. Both previously failed tests passed, including the subprocess holder-death test. The previous full-run subprocess failure remains unexplained and its evidence stays preserved; this clean result does not retroactively erase that failure.
+
+All source, tests and device Python-file hashes were identical before and after the full run. Evidence and full named output: test/development-data/house-mixing-study-v001/live/HT02/s2-review-002/before.json, full-suite.log and result.json. ADR-055 and the S2 plan have verification notes. No production code change, commit, installation, provider call or live MIDI operation occurred. S2 remains uncommitted.

@@ -133,6 +133,26 @@ class DawControlProfile:
         )
 
 
+@dataclass(frozen=True)
+class DawTwoWayControlProfile(DawControlProfile):
+    """A calibrated profile that also permits boosts (ADR-055). The inherited cut limits keep their meaning; the boost
+    limits are separate positive magnitudes. A subtype, so that stored ``DawControlProfile`` records keep their exact
+    fields and meaning; equality compares exact classes, so a two-way profile never equals a cut-only one.
+    """
+
+    minimum_boost_db: float
+    maximum_boost_db: float
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        low = require_finite(self.minimum_boost_db, "DawTwoWayControlProfile.minimum_boost_db")
+        high = require_finite(self.maximum_boost_db, "DawTwoWayControlProfile.maximum_boost_db")
+        if not 0 < low <= high:
+            raise ValueError(
+                "DawTwoWayControlProfile boost limits must satisfy 0 < minimum_boost_db <= maximum_boost_db"
+            )
+
+
 # --- inspection -----------------------------------------------------------------------------------------------------
 
 
@@ -200,6 +220,8 @@ class DawGateCode(Enum):
     DRIFT = "drift"
     GAIN_INCREASE_UNSUPPORTED = "gain_increase_unsupported"
     CUT_OUT_OF_BOUNDS = "cut_out_of_bounds"
+    BOOST_OUT_OF_BOUNDS = "boost_out_of_bounds"  # two-way profiles only (ADR-055)
+    CHANGE_BELOW_MINIMUM = "change_below_minimum"  # two-way profiles only: 0 < |change| < the direction's minimum
     START_OUT_OF_RANGE = "start_out_of_range"
     TARGET_OUT_OF_RANGE = "target_out_of_range"
 
@@ -256,14 +278,34 @@ def daw_cut_rejection(resolution: DawGainResolution, profile: DawControlProfile)
 def daw_change_rejection(
     delta: float, target_fader_db: float, start: DawFaderReading, profile: DawControlProfile
 ) -> DawApplyRejected | None:
-    """The single rule behind ``daw_cut_rejection`` and the advertised ``daw_gain_bounds`` endpoints."""
-    if delta > 0:
-        return DawApplyRejected(DawGateCode.GAIN_INCREASE_UNSUPPORTED, "gain increases are not supported")
-    if not profile.minimum_cut_db <= -delta <= profile.maximum_cut_db:
-        return DawApplyRejected(
-            DawGateCode.CUT_OUT_OF_BOUNDS,
-            f"a cut of {-delta} dB lies outside [{profile.minimum_cut_db}, {profile.maximum_cut_db}] dB",
-        )
+    """The single rule behind ``daw_cut_rejection`` and the advertised ``daw_gain_bounds`` endpoints.
+
+    Cut-only profiles refuse every increase. A ``DawTwoWayControlProfile`` (ADR-055) checks a boost against its boost
+    limits and a cut against its cut limits; a non-zero change smaller than the direction's minimum is
+    ``change_below_minimum`` (the read-back could not confirm it as a change).
+    """
+    if isinstance(profile, DawTwoWayControlProfile):
+        boost = delta > 0
+        low, high = (profile.minimum_boost_db, profile.maximum_boost_db) if boost else (
+            profile.minimum_cut_db, profile.maximum_cut_db)  # fmt: skip
+        if abs(delta) < low:
+            return DawApplyRejected(
+                DawGateCode.CHANGE_BELOW_MINIMUM, f"a change of {delta} dB is smaller than the minimum {low} dB"
+            )
+        if abs(delta) > high:
+            what = "boost" if boost else "cut"
+            return DawApplyRejected(
+                DawGateCode.BOOST_OUT_OF_BOUNDS if boost else DawGateCode.CUT_OUT_OF_BOUNDS,
+                f"a {what} of {abs(delta)} dB lies outside [{low}, {high}] dB",
+            )
+    else:
+        if delta > 0:
+            return DawApplyRejected(DawGateCode.GAIN_INCREASE_UNSUPPORTED, "gain increases are not supported")
+        if not profile.minimum_cut_db <= -delta <= profile.maximum_cut_db:
+            return DawApplyRejected(
+                DawGateCode.CUT_OUT_OF_BOUNDS,
+                f"a cut of {-delta} dB lies outside [{profile.minimum_cut_db}, {profile.maximum_cut_db}] dB",
+            )
     if not (profile.normalized_range.contains(start.normalized) and profile.fader_db_range.contains(start.db)):
         return DawApplyRejected(DawGateCode.START_OUT_OF_RANGE, "the starting fader lies outside the tested range")
     if not profile.fader_db_range.contains(target_fader_db):

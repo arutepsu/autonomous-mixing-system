@@ -273,6 +273,7 @@ INVENTORY = {
         "DawBuild",
         "DawRange",
         "DawControlProfile",
+        "DawTwoWayControlProfile",  # ADR-055: explicit two-way capability
         "DawInspectRequest",
         "DawInspection",
         "DawGateCode",
