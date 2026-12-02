@@ -1,4 +1,4 @@
-"""WinMM SysEx ownership. DLL loading and device access occur only on construction."""
+"""WinMM SysEx ownership. DLL loading and device access occur only on construction, which ends with the startup settle time."""
 
 import ctypes
 import sys
@@ -55,6 +55,10 @@ class MIDIOUTCAPSW(ctypes.Structure):
 
 
 MHDR_DONE = 1
+# Empirical startup delay (research log 2026-12-02): with a send immediately after opening, 3 of 25 live inspect replies never
+# arrived although FL Studio logged sending them; none of 55 was lost with this wait. The mechanism is not established and
+# the wait is a mitigation, not a guarantee. It runs once per connection, after the input has started and before any send.
+START_SETTLE_S = 0.5
 _HANDLE = ctypes.c_void_p
 _SIZE = ctypes.c_size_t
 _UINT = wintypes.UINT
@@ -149,6 +153,7 @@ class WinMMTransport:
                 _check(self.lib.midiInAddBuffer(self._hin, ctypes.byref(header), ctypes.sizeof(header)), "queue input")
                 self._queue.append(header)
             _check(self.lib.midiInStart(self._hin), "start input")
+            time.sleep(START_SETTLE_S)  # inside the cleanup boundary: an interruption here closes both ports
         except BaseException:
             try:
                 self.close()
