@@ -48,7 +48,9 @@ def test_frozen_research_protocol_is_unchanged_and_the_runtime_snapshot_is_pinne
     assert runtime != RESEARCH.read_bytes()  # deliberately extended (restore_gain), no longer byte-identical
 
 
-RUNTIME_PROTOCOL_V2_SHA256 = "7d5ddd6f540474157340dd713f0d618af33b7a5ee1fd4cbdb85544460ca96d9e"  # runtime v2 + HT01 calibration plan + HT01 production conversion (2026-11-26); old parity stays pinned
+# runtime v2 + HT01 calibration plan + HT01 production conversion (2026-11-26) + HT02 calibration plan (S1, 2026-12-02;
+# previous pin 7d5ddd6f...); old parity stays pinned
+RUNTIME_PROTOCOL_V2_SHA256 = "69affceca9419a16ac9f68e0cdb8639c013757acc3023536354811ab9e266baf"
 
 
 def _corpus():

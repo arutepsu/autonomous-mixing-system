@@ -1,7 +1,8 @@
-"""Explicit HT01 calibration operator helper, separate from autonomous runs.
+"""Explicit HT01/HT02 calibration operator helper, separate from autonomous runs.
 
 Run only after device installation and live writes are separately authorized.
 No automatic installation, retries, profile adoption, or recovery of unknown writes.
+``--plan`` selects the pinned plan (default ``ht01``, unchanged); each scope has its own persistent guard.
 """
 
 import argparse
@@ -11,7 +12,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from autonomous_mixing.adapters.fl_studio import protocol
-from autonomous_mixing.adapters.fl_studio.calibration import evaluate_ht01, release_evidence, run_ht01
+from autonomous_mixing.adapters.fl_studio.calibration import (
+    evaluate_calibration,
+    evaluate_ht01,
+    release_evidence,
+    run_calibration,
+    run_ht01,
+)
 from autonomous_mixing.adapters.fl_studio.transport import TransportCleanupError, WinMMTransport
 
 _HELD = []  # failed cleanup retains ownership until process exit; never retried here
@@ -21,6 +28,17 @@ _MAX_LOG_BYTES = 4 * 1024 * 1024
 # it. Manual clearance is an owner decision outside this tool (calibration design, persistent restart guard).
 _LOCAL = os.environ.get("LOCALAPPDATA")
 GUARD_PATH = Path(_LOCAL) / "autonomous-mixing-system" / "ht01" / "ht01-calibration.guard.json" if _LOCAL else None
+# The same rule for the whole HT02 calibration scope (S1 specification 2026-12-02): one fixed path, independent of plan
+# version, digest, run ID and log path, so a revised HT02 plan can never bypass an unresolved HT02 attempt. The two
+# guards are independent: neither blocks nor releases the other.
+HT02_GUARD_PATH = Path(_LOCAL) / "autonomous-mixing-system" / "ht02" / "ht02-calibration.guard.json" if _LOCAL else None
+# Scope label -> (plan ID, guard path attribute). A later HT02 plan version maps to the same scope and guard.
+_SCOPES = {"ht01": (protocol.HT01_PLAN_ID, "GUARD_PATH"), "ht02": (protocol.HT02_PLAN_ID, "HT02_GUARD_PATH")}
+
+
+def _digest(scope):
+    """The scope's current pinned plan digest, read from the protocol module at call time."""
+    return getattr(protocol, f"{scope.upper()}_PLAN_DIGEST")
 
 
 def _constant(value):
@@ -48,7 +66,11 @@ def _rows(path):
 
 
 def _evaluate(path):
-    return evaluate_ht01(_rows(path))
+    """HT01 logs keep their exact evaluation output; other plans are evaluated under the plan their header names."""
+    rows = _rows(path)
+    if rows and isinstance(rows[0], dict) and rows[0].get("plan_digest") == protocol.HT01_PLAN_DIGEST:
+        return evaluate_ht01(rows)
+    return evaluate_calibration(rows)
 
 
 def _arm(guard, record):
@@ -59,10 +81,10 @@ def _arm(guard, record):
         os.fsync(stream.fileno())
 
 
-def _releasable(log, run_id, result):
-    """The run's own log, read back strictly, must be validated release evidence for this run ID and result."""
+def _releasable(log, run_id, result, plan=protocol.HT01_PLAN_ID):
+    """The run's own log, read back strictly, must be validated release evidence for this run ID, plan and result."""
     try:
-        return release_evidence(_rows(log), run_id, result)
+        return release_evidence(_rows(log), run_id, result, plan=plan)
     except (OSError, ValueError, RecursionError):
         return False
 
@@ -82,6 +104,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="action", required=True)
     run = sub.add_parser("run", help="send the pinned calibration writes once, then restore exactly")
+    run.add_argument("--plan", choices=sorted(_SCOPES), default="ht01")
     run.add_argument("--log", type=Path, required=True)
     run.add_argument("--run-id", required=True)
     run.add_argument("--out", required=True)
@@ -102,7 +125,9 @@ def main(argv=None):
     if _HELD:
         print("REFUSED: MIDI cleanup failed earlier in this process; check MIDI before using a new process")
         return 4
-    if args.authorize_plan_digest != protocol.HT01_PLAN_DIGEST or args.log.exists():
+    plan_id, guard_attribute = _SCOPES[args.plan]
+    label = args.plan.upper()
+    if args.authorize_plan_digest != _digest(args.plan) or args.log.exists():
         print("REFUSED: wrong plan digest or log already exists")
         return 2
     # Validate all pure arguments before constructing native resources.
@@ -116,15 +141,15 @@ def main(argv=None):
     ):
         print("REFUSED: invalid run ID or timeout")
         return 2
-    guard = GUARD_PATH
+    guard = globals()[guard_attribute]
     if guard is None or os.path.lexists(guard):
-        print(f"REFUSED: unresolved HT01 calibration guard (or no guard location): {guard}")
+        print(f"REFUSED: unresolved {label} calibration guard (or no guard location): {guard}")
         return 4
     record = json.dumps(
         {
-            "kind": "ht01_calibration_guard",
-            "plan_id": protocol.HT01_PLAN_ID,
-            "plan_digest": protocol.HT01_PLAN_DIGEST,
+            "kind": f"{args.plan}_calibration_guard",
+            "plan_id": plan_id,
+            "plan_digest": _digest(args.plan),
             "run_id": args.run_id,
             "log": str(args.log.resolve()),
             "created_utc": datetime.now(UTC).isoformat(),
@@ -136,7 +161,7 @@ def main(argv=None):
     try:
         _arm(guard, record)
     except OSError:
-        print("REFUSED: could not arm the HT01 calibration guard; MIDI was not opened")
+        print(f"REFUSED: could not arm the {label} calibration guard; MIDI was not opened")
         return 4
     try:
         transport = WinMMTransport(args.out, args.input)
@@ -154,7 +179,10 @@ def main(argv=None):
     result = None
     cleanup_failed = False
     try:
-        result = run_ht01(transport, path=args.log, run_id=args.run_id, timeout_s=args.timeout)
+        if plan_id == protocol.HT01_PLAN_ID:  # HT01 keeps its own entry point unchanged
+            result = run_ht01(transport, path=args.log, run_id=args.run_id, timeout_s=args.timeout)
+        else:
+            result = run_calibration(transport, plan=plan_id, path=args.log, run_id=args.run_id, timeout_s=args.timeout)
     finally:
         try:
             transport.close()
@@ -162,9 +190,9 @@ def main(argv=None):
             _HELD.append(transport)
             cleanup_failed = True
             print("STOPPED: MIDI cleanup failed; transport retained until process exit")
-    released = not cleanup_failed and _releasable(args.log, args.run_id, result) and _release(guard, record)
+    released = not cleanup_failed and _releasable(args.log, args.run_id, result, plan_id) and _release(guard, record)
     if not released:
-        print(f"BLOCKED: HT01 calibration guard retained for owner review: {guard}")
+        print(f"BLOCKED: {label} calibration guard retained for owner review: {guard}")
     print(json.dumps(result, sort_keys=True))
     return 0 if result["status"] == "completed" and released else 4
 

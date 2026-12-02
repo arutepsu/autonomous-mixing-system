@@ -21,6 +21,11 @@ only inside functions, and the only top-level import is the protocol module by i
 existing one (build check only, as before) or, since the HT01 production-profile plan (2026-11-26), the HT01 one,
 which also requires API 45 before writing and checks the start against its exact range [0.78, 0.92].
 
+``probe_gain`` of a digest-bound calibration plan (HT01 since 2026-11-25, HT02 since the S1 specification of
+2026-12-02) requires that plan's build and API, starts only from its pinned start, follows its sequence in order and
+keeps one session per plan: an uncertain write blocks further writes of that plan only. HT02 gets no production
+conversion.
+
 Duplicate history, identity (metadata title only) and the uncertain boundary are as in v1. Restoring a fader proves
 only its readings, never routing, plugins, the project or audio.
 """
@@ -140,10 +145,10 @@ def _write(command: dict, host, state: dict, history: dict) -> dict:
         return refuse("precondition_failed", "uncalibrated_build")
     if calibrated is not None and "api" in calibrated and host.general.getVersion() != calibrated["api"]:
         return refuse("precondition_failed", "calibration_api")
-    ht01 = command.get("plan") == protocol.HT01_PLAN_ID
-    if ht01 and host.ui.getVersion(5) != protocol.HT01_BUILD:
+    scoped = protocol.scoped_plan(command.get("plan")) if command["type"] == "probe_gain" else None
+    if scoped and host.ui.getVersion(5) != scoped["build"]:
         return refuse("precondition_failed", "uncalibrated_build")
-    if ht01 and host.general.getVersion() != protocol.HT01_API:
+    if scoped and host.general.getVersion() != scoped["api"]:
         return refuse("precondition_failed", "calibration_api")
     if host.transport.isPlaying():
         return refuse("precondition_failed", "transport_playing")
@@ -156,13 +161,13 @@ def _write(command: dict, host, state: dict, history: dict) -> dict:
     probe = command["type"] == "probe_gain"
     if probe:
         start_key = (_START_KEY, command["plan"])
-        if ht01:
-            progress_key = ("ht01_progress", command["plan"])
+        if scoped:
+            progress_key = ("calibration_progress", command["plan"])  # per plan: sessions never mix
             progress = history.get(progress_key)
             if progress == "uncertain":
                 return refuse("precondition_failed", "calibration_uncertain")
             if command["step"] == 0:
-                if progress is not None or before != protocol.HT01_START:
+                if progress is not None or before != scoped["start"]:
                     return refuse("precondition_failed", "calibration_start")
             elif progress is None:
                 return refuse("precondition_failed", "calibration_session")
@@ -181,7 +186,7 @@ def _write(command: dict, host, state: dict, history: dict) -> dict:
             return refuse("precondition_failed", "uncalibrated_start")
     elif not protocol.cut_in_bounds(before["normalized"], target):
         return refuse("precondition_failed", "cut_bounds")
-    if ht01:
+    if scoped:
         history[progress_key] = "uncertain"  # latch before setter; only a validated applied reply advances
     state["attempted"] = True
     if probe and command["step"] == 0:
@@ -202,7 +207,7 @@ def _write(command: dict, host, state: dict, history: dict) -> dict:
             if not round(abs(miss), protocol.DECIMALS) <= protocol.DB_SUCCESS_TOLERANCE:
                 return refuse("applied_off_target", "db_off_target", wrote=True)
         result = _finish(protocol.reply(command_id, "applied", observed), True, command)
-        if ht01 and result["status"] == "applied":
+        if scoped and result["status"] == "applied":
             history[progress_key] = "restored" if command["step"] == protocol.RESTORE_STEP else command["step"] + 1
         return result
     except Exception as exc:  # the setter may have run: never report this as a plain error

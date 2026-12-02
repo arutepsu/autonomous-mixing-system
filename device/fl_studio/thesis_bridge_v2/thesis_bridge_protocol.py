@@ -105,6 +105,58 @@ HT01_PLAN_JSON = json.dumps(
 )
 HT01_PLAN_DIGEST = hashlib.sha256(HT01_PLAN_JSON.encode("ascii")).hexdigest()
 
+# HT02 calibration-only plan (S1 specification 2026-12-02), pinned before live writes. Unlike HT01's, its digest also
+# binds the observed start. It grants no production conversion: set_gain_db and restore_gain stay refused for HT02.
+HT02_PLAN_ID = "ht02-mixer-cal-v1"
+HT02_TITLE = "HT02 Live Calibration v001"
+HT02_INSERT = {"index": 5, "name": "Bass"}
+HT02_BUILD = "Producer Edition v26.1.7 [build 5654]"
+HT02_API = 45
+HT02_START = {"normalized": 0.9074999997392297, "db": 3.03476881980896}
+HT02_RANGE = (0.80, 0.995)
+HT02_PRIMARY = (0.80, 0.82, 0.84, 0.86, 0.88, 0.90, 0.92, 0.94, 0.96, 0.98, 0.99, 0.995)
+HT02_STAGING = (0.78, 1.0)
+HT02_SEQUENCE = tuple(v for point in HT02_PRIMARY for v in (HT02_STAGING[0], point, HT02_STAGING[1], point))
+HT02_PLAN_JSON = json.dumps(
+    {
+        "id": HT02_PLAN_ID,
+        "project_title": HT02_TITLE,
+        "insert": HT02_INSERT,
+        "build": HT02_BUILD,
+        "api": HT02_API,
+        "start": HT02_START,
+        "range": HT02_RANGE,
+        "primary": HT02_PRIMARY,
+        "staging": HT02_STAGING,
+        "sequence": HT02_SEQUENCE,
+        "roles": ["staging", "primary", "staging", "primary"] * len(HT02_PRIMARY),
+        "hypothesis": "fl-mixer-h125-v1",
+        "stored_tolerance": 0.000001,
+        "model_tolerance_db": 0.01,
+        "repeat_tolerance_db": 0.000001,
+        "restore": "exact_initial_both_coordinates",
+    },
+    sort_keys=True,
+    separators=(",", ":"),
+    allow_nan=False,
+)
+HT02_PLAN_DIGEST = hashlib.sha256(HT02_PLAN_JSON.encode("ascii")).hexdigest()
+
+# The digest-bound calibration plans by plan ID: probe checks, device sessions and the runner read their scope here.
+SCOPED_PLANS = {
+    HT01_PLAN_ID: {"label": "HT01", "digest": HT01_PLAN_DIGEST, "json": HT01_PLAN_JSON, "title": HT01_TITLE,
+                   "insert": HT01_INSERT, "build": HT01_BUILD, "api": HT01_API, "start": HT01_START,
+                   "range": HT01_RANGE, "sequence": HT01_SEQUENCE},
+    HT02_PLAN_ID: {"label": "HT02", "digest": HT02_PLAN_DIGEST, "json": HT02_PLAN_JSON, "title": HT02_TITLE,
+                   "insert": HT02_INSERT, "build": HT02_BUILD, "api": HT02_API, "start": HT02_START,
+                   "range": HT02_RANGE, "sequence": HT02_SEQUENCE},
+}  # fmt: skip
+
+
+def scoped_plan(value) -> dict | None:
+    """The digest-bound plan with exactly this text ID, or None; any other value (also unhashable) is no such plan."""
+    return SCOPED_PLANS.get(value) if isinstance(value, str) else None
+
 
 # Versioned dB conversion (docs/research/fl-studio-db-conversion-design.md, sections 3-4), accepted by the live
 # calibration run live20261118codex of plan fl-mixer-cal-v1 (verdict H_accepted, max |H - read-back| 2.4e-6 dB at the
@@ -344,7 +396,7 @@ def validate_command(message: dict) -> dict:
         fields |= {"expected", "target"}
     if message["type"] == "probe_gain":
         fields |= {"plan", "step"}
-        if message.get("plan") == HT01_PLAN_ID:
+        if scoped_plan(message.get("plan")) is not None:
             fields |= {"plan_digest"}
     if message["type"] == "set_gain_db":
         fields |= {"intended_db_change", "conversion"}
@@ -369,8 +421,9 @@ def _validate_probe(message: dict) -> None:
     """A probe follows the pinned plan exactly: plan, project, insert, step and its target."""
     _gain(message["expected"], "expected")
     target = _number(message["target_normalized"], "target_normalized")
-    if message["plan"] == HT01_PLAN_ID:
-        _validate_ht01_probe(message)
+    plan = scoped_plan(message["plan"])
+    if plan is not None:
+        _validate_scoped_probe(message, plan)
         return
     if message["plan"] != CALIBRATION_PLAN_ID:
         raise ProtocolError("plan", f"plan must be {CALIBRATION_PLAN_ID}")
@@ -387,36 +440,36 @@ def _validate_probe(message: dict) -> None:
         raise ProtocolError("plan", "step and target must be a position of the pinned sequence")
 
 
-def _validate_ht01_probe(message: dict) -> None:
+def _validate_scoped_probe(message: dict, plan: dict) -> None:
+    label = plan["label"]
     if (
-        message["plan_digest"] != HT01_PLAN_DIGEST
-        or message["project_title"] != HT01_TITLE
-        or message["insert"] != HT01_INSERT
+        message["plan_digest"] != plan["digest"]
+        or message["project_title"] != plan["title"]
+        or message["insert"] != plan["insert"]
     ):
-        raise ProtocolError("plan", "HT01 scope and plan digest must match")
-    step, target = message["step"], message["target_normalized"]
+        raise ProtocolError("plan", f"{label} scope and plan digest must match")
+    step, target, sequence = message["step"], message["target_normalized"], plan["sequence"]
     if step == RESTORE_STEP:
-        if target != HT01_START["normalized"]:
-            raise ProtocolError("plan", "HT01 restore must target the recorded initial position")
+        if target != plan["start"]["normalized"]:
+            raise ProtocolError("plan", f"{label} restore must target the recorded initial position")
     elif (
-        isinstance(step, bool)
-        or not isinstance(step, int)
-        or not 0 <= step < len(HT01_SEQUENCE)
-        or target != HT01_SEQUENCE[step]
+        isinstance(step, bool) or not isinstance(step, int) or not 0 <= step < len(sequence) or target != sequence[step]
     ):
-        raise ProtocolError("plan", "HT01 step and target must match the pinned sequence")
-    elif step == 0 and message["expected"] != HT01_START:
-        raise ProtocolError("plan", "HT01 initial expected reading must match the recorded start")
+        raise ProtocolError("plan", f"{label} step and target must match the pinned sequence")
+    elif step == 0 and message["expected"] != plan["start"]:
+        raise ProtocolError("plan", f"{label} initial expected reading must match the recorded start")
 
 
-def ht01_probe_command(command_id_: str, expected: dict, step) -> dict:
-    """One calibration-only target; production conversion scope remains unchanged."""
+def scoped_probe_command(plan_id: str, command_id_: str, expected: dict, step) -> dict:
+    """One calibration-only target of a digest-bound plan; production conversion scope remains unchanged."""
+    plan = SCOPED_PLANS[plan_id]
+    sequence = plan["sequence"]
     target = (
-        HT01_START["normalized"]
+        plan["start"]["normalized"]
         if step == RESTORE_STEP
         else (
-            HT01_SEQUENCE[step]
-            if isinstance(step, int) and not isinstance(step, bool) and 0 <= step < len(HT01_SEQUENCE)
+            sequence[step]
+            if isinstance(step, int) and not isinstance(step, bool) and 0 <= step < len(sequence)
             else -1.0
         )
     )
@@ -425,15 +478,25 @@ def ht01_probe_command(command_id_: str, expected: dict, step) -> dict:
             "v": PROTOCOL_VERSION,
             "id": command_id_,
             "type": "probe_gain",
-            "project_title": HT01_TITLE,
-            "insert": dict(HT01_INSERT),
-            "plan": HT01_PLAN_ID,
-            "plan_digest": HT01_PLAN_DIGEST,
+            "project_title": plan["title"],
+            "insert": dict(plan["insert"]),
+            "plan": plan_id,
+            "plan_digest": plan["digest"],
             "step": step,
             "expected": dict(expected),
             "target_normalized": target,
         }
     )
+
+
+def ht01_probe_command(command_id_: str, expected: dict, step) -> dict:
+    """One HT01 calibration-only target."""
+    return scoped_probe_command(HT01_PLAN_ID, command_id_, expected, step)
+
+
+def ht02_probe_command(command_id_: str, expected: dict, step) -> dict:
+    """One HT02 calibration-only target."""
+    return scoped_probe_command(HT02_PLAN_ID, command_id_, expected, step)
 
 
 def _validate_db(message: dict) -> None:

@@ -1,7 +1,8 @@
-"""HT01-only calibration runner and evidence checks; never enables a production profile.
+"""Calibration runner and evidence checks for the digest-bound plans (HT01, HT02); never enables a production profile.
 
 The caller owns the transport. A fresh exclusive JSONL log is required; there is
 no automatic restart, retry, or uncertain-outcome restoration in this helper.
+``run_ht01``, ``evaluate_ht01`` and ``release_evidence`` keep their HT01 meaning; a plan is chosen only by its ID.
 """
 
 import json
@@ -17,22 +18,34 @@ from autonomous_mixing.adapters.fl_studio.exchange import exchange
 _NOT_WRITTEN = {"precondition_failed", "identity_mismatch", "invalid_command", "unsupported", "error"}
 
 
+def _plan(plan_id):
+    plan = p.scoped_plan(plan_id)
+    if plan is None:
+        raise ValueError(f"unknown calibration plan {plan_id!r}")
+    return plan
+
+
 def _run_id(value):
     if not isinstance(value, str) or re.fullmatch(r"[A-Za-z0-9_-]{8,32}", value) is None:
         raise ValueError("run_id must be 8-32 ASCII letters, digits, underscores or hyphens")
     return value
 
 
-def _header(run_id):
-    return {"kind": "plan", "run_id": _run_id(run_id), "plan_digest": p.HT01_PLAN_DIGEST, "plan_json": p.HT01_PLAN_JSON}
+def _header(run_id, plan_id=p.HT01_PLAN_ID):
+    plan = _plan(plan_id)
+    return {"kind": "plan", "run_id": _run_id(run_id), "plan_digest": plan["digest"], "plan_json": plan["json"]}
 
 
-def _inspect(run_id, final=False):
-    return p.inspect_command(run_id + ("-final" if final else "-initial"), p.HT01_TITLE, 5, "Bass")
+def _inspect(run_id, final=False, plan_id=p.HT01_PLAN_ID):
+    plan = _plan(plan_id)
+    insert = plan["insert"]
+    return p.inspect_command(
+        run_id + ("-final" if final else "-initial"), plan["title"], insert["index"], insert["name"]
+    )
 
 
-def _probe(run_id, expected, step):
-    return p.ht01_probe_command(run_id + "-" + str(step), expected, step)
+def _probe(run_id, expected, step, plan_id=p.HT01_PLAN_ID):
+    return p.scoped_probe_command(plan_id, run_id + "-" + str(step), expected, step)
 
 
 def _gain(reply):
@@ -53,23 +66,32 @@ def _same(a, b):
     return json.dumps(a, sort_keys=True, allow_nan=False) == json.dumps(b, sort_keys=True, allow_nan=False)
 
 
-def _identity_ok(reply):
+def _identity_ok(reply, plan_id=p.HT01_PLAN_ID):
+    plan = _plan(plan_id)
     observed = reply.get("observed", {}) if reply else {}
     return (
-        observed.get("project_title") == p.HT01_TITLE
-        and observed.get("insert") == p.HT01_INSERT
-        and observed.get("api") == p.HT01_API
-        and observed.get("fl_version") == p.HT01_BUILD
+        observed.get("project_title") == plan["title"]
+        and observed.get("insert") == plan["insert"]
+        and observed.get("api") == plan["api"]
+        and observed.get("fl_version") == plan["build"]
     )
 
 
 def run_ht01(transport, *, path: Path, run_id: str, timeout_s: float = 5.0, clock=time.monotonic) -> dict:
-    """Run the pinned plan once. Unknown outcomes stop without any further write.
+    """Run the pinned HT01 plan once (see ``run_calibration``)."""
+    return run_calibration(transport, plan=p.HT01_PLAN_ID, path=path, run_id=run_id, timeout_s=timeout_s, clock=clock)
+
+
+def run_calibration(
+    transport, *, plan: str, path: Path, run_id: str, timeout_s: float = 5.0, clock=time.monotonic
+) -> dict:
+    """Run one pinned plan once. Unknown outcomes stop without any further write.
 
     The log is exclusive and each line is flushed/fsynced before proceeding.
     Existing logs are never resumed or overwritten. Transport cleanup is the caller's responsibility.
     """
-    header = _header(run_id)
+    header = _header(run_id, plan)
+    start, sequence = _plan(plan)["start"], _plan(plan)["sequence"]
     if (
         isinstance(timeout_s, bool)
         or not isinstance(timeout_s, (int, float))
@@ -119,12 +141,12 @@ def run_ht01(transport, *, path: Path, run_id: str, timeout_s: float = 5.0, cloc
             return result
 
         record(header)
-        initial = send(_inspect(run_id))
-        if initial is None or initial["status"] != "ok" or not _identity_ok(initial) or _gain(initial) != p.HT01_START:
+        initial = send(_inspect(run_id, plan_id=plan))
+        if initial is None or initial["status"] != "ok" or not _identity_ok(initial, plan) or _gain(initial) != start:
             return finish({"status": "stopped", "reason": "initial_inspect", "restored_exact": False})
         current, applied, refused = dict(_gain(initial)), 0, False
-        for step in range(len(p.HT01_SEQUENCE)):
-            reply = send(_probe(run_id, current, step))
+        for step in range(len(sequence)):
+            reply = send(_probe(run_id, current, step, plan))
             if reply is None or reply["status"] == "uncertain":
                 return finish({"status": "stopped", "reason": "unknown_outcome", "restored_exact": False})
             if _replayed(reply):
@@ -135,16 +157,16 @@ def run_ht01(transport, *, path: Path, run_id: str, timeout_s: float = 5.0, cloc
             current = dict(reply["observed"]["after"])
             applied += 1
         if applied:
-            restore = send(_probe(run_id, current, p.RESTORE_STEP))
+            restore = send(_probe(run_id, current, p.RESTORE_STEP, plan))
             if restore is not None and restore["status"] != "uncertain" and _replayed(restore):
                 return finish({"status": "stopped", "reason": "replayed_reply", "restored_exact": False})
             if restore is None or restore["status"] != "applied":
                 return finish({"status": "stopped", "reason": "restore_not_confirmed", "restored_exact": False})
-        final = send(_inspect(run_id, final=True))
-        exact = bool(final and final["status"] == "ok" and _identity_ok(final) and _gain(final) == p.HT01_START)
+        final = send(_inspect(run_id, final=True, plan_id=plan))
+        exact = bool(final and final["status"] == "ok" and _identity_ok(final, plan) and _gain(final) == start)
         return finish(
             {
-                "status": "completed" if exact and not refused and applied == len(p.HT01_SEQUENCE) else "stopped",
+                "status": "completed" if exact and not refused and applied == len(sequence) else "stopped",
                 "reason": None if exact and not refused else "refused_or_restore_mismatch",
                 "restored_exact": exact,
             }
@@ -155,29 +177,31 @@ _COMPLETED = {"status": "completed", "reason": None, "restored_exact": True}
 _PRE_WRITE_STOP = {"status": "stopped", "reason": "initial_inspect", "restored_exact": False}
 
 
-def release_evidence(records, run_id, result) -> bool:
+def release_evidence(records, run_id, result, *, plan: str = p.HT01_PLAN_ID) -> bool:
     """Whether this run's own log, read back, permits releasing the restart guard (conservative).
 
-    Only two shapes qualify, each bound to ``run_id`` and to the runner's in-memory ``result``: a complete run whose
-    evidence validates (curve accepted or rejected), or a stop at the initial inspect, whose log is exactly the header,
-    that one inspect exchange and the matching decision. Anything else, damaged or shortened, keeps the guard.
+    Only two shapes qualify, each bound to ``run_id``, to ``plan`` and to the runner's in-memory ``result``: a complete
+    run whose evidence validates (curve accepted or rejected), or a stop at the initial inspect, whose log is exactly
+    the header, that one inspect exchange and the matching decision. Anything else, damaged or shortened, keeps the
+    guard.
     """
     try:
         rows = list(records)
-        if not rows or not _same(rows[0], _header(run_id)):
+        if not rows or not _same(rows[0], _header(run_id, plan)):
             return False
         if _same(result, _COMPLETED):
-            return evaluate_ht01(rows)["verdict"] in ("H_accepted", "H_rejected")
+            verdict = evaluate_ht01(rows) if plan == p.HT01_PLAN_ID else _evaluate(rows, plan)
+            return verdict["verdict"] in ("H_accepted", "H_rejected")
         if not _same(result, _PRE_WRITE_STOP) or len(rows) != 3:
             return False
-        return _initial_inspect_stopped(rows[1], _inspect(run_id)) and _same(
+        return _initial_inspect_stopped(rows[1], _inspect(run_id, plan_id=plan), plan) and _same(
             rows[2], {"kind": "result", "result": _PRE_WRITE_STOP}
         )
     except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
         return False
 
 
-def _initial_inspect_stopped(row, command) -> bool:
+def _initial_inspect_stopped(row, command, plan_id=p.HT01_PLAN_ID) -> bool:
     """The one initial-inspect exchange, in a shape the runner can write, and one that justifies its stop.
 
     No reply (timeout, rejected reply, or a recorded transport error) carries ``reply: null``. A reply must be this
@@ -201,15 +225,32 @@ def _initial_inspect_stopped(row, command) -> bool:
     p.validate_reply(reply)
     if p.reply_consistency(command, reply):
         return False
-    return reply["status"] != "ok" or not _identity_ok(reply) or not _same(_gain(reply), p.HT01_START)
+    start = _plan(plan_id)["start"]
+    return reply["status"] != "ok" or not _identity_ok(reply, plan_id) or not _same(_gain(reply), start)
 
 
 def evaluate_ht01(records) -> dict:
+    """Validate an HT01 log (see ``_evaluate``); any other plan's log is invalid here."""
+    return _evaluate(records, p.HT01_PLAN_ID)
+
+
+def evaluate_calibration(records) -> dict:
+    """Evaluate a log under the plan its header names by digest; an unknown or inconsistent header is invalid."""
+    rows = list(records)
+    digest = rows[0].get("plan_digest") if rows and isinstance(rows[0], dict) else None
+    plan_id = next((key for key, plan in p.SCOPED_PLANS.items() if plan["digest"] == digest), None)
+    if plan_id is None:
+        return {"verdict": "invalid_records", "problems": ["unknown plan digest"], "plan": None}
+    return {**_evaluate(rows, plan_id), "plan": plan_id}
+
+
+def _evaluate(records, plan_id) -> dict:
     """Validate the complete command/pending/reply chain before assessing H.
 
     Rejects all duplicate records, including replays: this one-shot runner never
     retries. A truncated valid prefix is incomplete, never accepted. No fallback.
     """
+    plan = _plan(plan_id)
     problems = []
     primary = {}
     errors = []
@@ -217,13 +258,18 @@ def evaluate_ht01(records) -> dict:
     try:
         header = next(rows)
         run_id = header["run_id"]
-        if not _same(header, _header(run_id)):
+        if not _same(header, _header(run_id, plan_id)):
             raise ValueError("plan header mismatch")
-        expected = dict(p.HT01_START)
-        commands = [_inspect(run_id), *range(len(p.HT01_SEQUENCE)), p.RESTORE_STEP, _inspect(run_id, True)]
+        expected = dict(plan["start"])
+        commands = [
+            _inspect(run_id, plan_id=plan_id),
+            *range(len(plan["sequence"])),
+            p.RESTORE_STEP,
+            _inspect(run_id, True, plan_id),
+        ]
         for entry in commands:
             write = isinstance(entry, (int, str))
-            command = _probe(run_id, expected, entry) if write else entry
+            command = _probe(run_id, expected, entry, plan_id) if write else entry
             if write:
                 pending = next(rows)
                 if not _same(pending, {"kind": "pending", "command": command}):
@@ -243,12 +289,12 @@ def evaluate_ht01(records) -> dict:
             if not isinstance(row["reply"], dict) or row["reply"].get("id") != command["id"]:
                 raise ValueError("reply object or command ID mismatch")
             reply = p.validate_reply(row["reply"])
-            if p.reply_consistency(command, reply) or not _identity_ok(reply):
+            if p.reply_consistency(command, reply) or not _identity_ok(reply, plan_id):
                 raise ValueError("reply inconsistent with command/scope/build")
             if reply["status"] != ("applied" if write else "ok"):
                 raise ValueError("required successful reply missing")
             if not write:
-                if not _same(_gain(reply), p.HT01_START):
+                if not _same(_gain(reply), plan["start"]):
                     raise ValueError("initial/final reading is not exact")
                 continue
             observed = reply["observed"]
@@ -258,10 +304,10 @@ def evaluate_ht01(records) -> dict:
             if abs(after["normalized"] - command["target_normalized"]) > 0.000001:
                 raise ValueError("stored position missed")
             if entry == p.RESTORE_STEP:
-                if not _same(after, p.HT01_START):
+                if not _same(after, plan["start"]):
                     raise ValueError("restoration not exact")
             elif entry % 4 in (1, 3):
-                point = p.HT01_SEQUENCE[entry]
+                point = plan["sequence"][entry]
                 errors.append(abs(p.h_db(after["normalized"]) - after["db"]))
                 primary.setdefault(point, []).append(after["db"])
             expected = dict(after)
@@ -285,6 +331,6 @@ def evaluate_ht01(records) -> dict:
         "problems": [],
         "max_error_db": worst,
         "max_repeat_difference_db": repeat,
-        "range": list(p.HT01_RANGE),
+        "range": list(plan["range"]),
         "restored_exact": True,
     }
