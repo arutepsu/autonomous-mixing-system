@@ -3747,3 +3747,174 @@ Evidence: test/development-data/house-mixing-study-v001/live/HT02/s2-review-001/
 At the owner's request, completed the one-line addition of DawTwoWayControlProfile to INVENTORY[daw_control] in tests/architecture/test_core_records.py. The interrupted earlier command had already applied the edit; verified that no prior test suite remained active, then ran architecture checks: 278 passed in 52.04 s. Ran exactly one subsequent full suite, retaining all test names and failures: 8,385 passed, 4 skipped, no failures, 628.33 s. Both previously failed tests passed, including the subprocess holder-death test. The previous full-run subprocess failure remains unexplained and its evidence stays preserved; this clean result does not retroactively erase that failure.
 
 All source, tests and device Python-file hashes were identical before and after the full run. Evidence and full named output: test/development-data/house-mixing-study-v001/live/HT02/s2-review-002/before.json, full-suite.log and result.json. ADR-055 and the S2 plan have verification notes. No production code change, commit, installation, provider call or live MIDI operation occurred. S2 remains uncommitted.
+
+
+## 2026-12-02 — Installed reviewed HT02 S2 production protocol
+
+After the owner confirmed S2 committed and asked to proceed, verified clean commit 2da4eb9471b74b116c5919a0be5d62dc32139485 and exact source/test/device equality with the passing 8,385-test snapshot. Backed up both installed Thesis Bridge v2 files in test/development-data/house-mixing-study-v001/live/HT02/device-installation-002/before/, verified backup hashes, and replaced only the changed protocol file. The device script was already identical. Installed protocol SHA-256 61d0dd01b453cf644e5395fd6074c55ba7ed161007d4eb4fc3749eabd908603a; script a18180f7cd677e529f596db28847684563aa288b2af91e810335bcf08015fd74. installation.json records the old/new hashes. No reload, MIDI command, provider call, project save or live two-way check occurred. Owner reload and a separately authorized fresh inspection remain next; the live cut/boost check has not been authorized or performed.
+
+
+## 2026-12-02 — Fresh read-only inspection after S2 protocol reload
+
+After the owner reported reload and approved inspection, sent exactly one inspect through the S0 helper. Identity matched HT02 Live Calibration v001, insert 5 Bass, build 5654 / API 45. Start reading exactly matched normalized 0.9074999997392297 / 3.03476881980896 dB. Open including settle 0.625 s; send-to-result 0.016 s; total 0.641 s. No write, provider, retry, run store or FL journal operation. Result: test/development-data/house-mixing-study-v001/live/HT02/s0-inspect-001/result-post-s2-install-001.json, SHA-256 d499094c024eae296808f8185bad3efe09d03800d86e6019ea46d6d719d47526. The inspection checks identity and starting readings, not production signed-write behaviour. Live cut/boost checks remain unperformed and separately authorized.
+
+
+## 2026-12-02 — HT02 S2 cut/restore/boost/restore helper prepared offline
+
+Following the owner's approval to prepare the fixed production-path check, wrote external research tooling under test/development-data/house-mixing-study-v001/live/HT02/production-check-001/. Fixed actions -0.5 dB, exact journal-target restoration, +0.5 dB, exact restoration, each successful restoration followed by a fresh exact inspection. Uses existing admission gates, two-way profile, production controller, protocol and SQLite journal; no provider/coordinator/renderer. At most two direct writes and two planned restorations, no retries or speculative recovery on unknown results. Journal path live/HT02/journal/ht02-fl.sqlite and session ht02-live-session-001 are fixed, initially absent and not created during preparation. Existing history is refused rather than replayed as a new check. The helper requires separate explicit live authorization.
+
+Tests written first failed collection on the missing helper; this does not establish behavioral red/green for every guard. Twelve final tests pass on the real device handler behind a simulated host and temporary journals, including each lost write reply, failed restoration, fresh post-restore drift, cleanup ownership, duplicate invocation and durable JSONL output. Only the two external helper files were formatted; their lint checks pass. Real source/device preflight passed without opening MIDI. The helper, test and procedure hashes are in review-hashes.json. No production code changes, live MIDI, provider, run store, project save or export. No new full-suite run because production code is unchanged. Review and separate live authorization remain outstanding.
+
+
+## 2026-12-02 — HT02 production-check peer-review corrections
+
+Preserved the peer-reviewed first helper/test/README and original hash list under production-check-001/review-v1/. Added the requested cleanup-failure-after-each-write and pre-restoration-drift cases, isolated the retained-controller list per test, and reproduced two misleading inspection stop reasons and the missing imported-source check (3 failing regressions). The helper now returns distinct inspection/identity/cleanup problems before evaluating actual drift, and preflight checks the imported protocol canonical path against reviewed src with both sides resolved. Removed unnecessary --extra agent from the offline/live command example. No change to signed action sizes, journal authority, stop/no-retry policy or the four-write sequence.
+
+All 21 offline tests pass (1.62 s), plus lint and format of only the two external files. Real file-only preflight passes. Original version hashes and revised hashes verified; current files pinned by review-hashes-v2.json. No live result directory or HT02 journal exists. No production code, provider call, MIDI command, save or export. Research log remains uncommitted; live authorization outstanding.
+
+
+## 2026-12-02 — HT02 exploratory trial preparation replaces standalone four-write demonstration
+
+After discussing diminishing value of another prescribed fader demonstration, the owner agreed to proceed toward one real exploratory end-to-end trial. Recorded the change before any live control check: production-check-001 remains unrun, its original/revised code and hashes preserved; DEFERRED.md explains it is not live evidence. No HT02 journal exists yet. The future trial will be the first live production HT02 signed-write path use; calibration, simulation and read-only success are not relabelled as that evidence.
+
+Created live/HT02/exploratory-trial-001/baseline-export/ and its preparation notes; drafted 2026-12-02-ht02-exploratory-run-001.md. Fresh baseline from the currently calibrated owner-selected project is required; do not assume it is old case-001 or substitute that audio. The neutral FLP filename was not found under the expected HT02 project branch, so actual saved-file path remains to be confirmed without reopening the session. Standard screened production mode is proposed, not the E2 monkeypatched no-hypothesis condition; no target or prescribed gain. No provider, MIDI, code change, save or export occurred. No run file was fabricated before baseline inspection. All documentation remains uncommitted.
+
+
+### 2026-12-02T21:46:15.180499+00:00 — HT02 exploratory live trial 001 completed
+
+Owner authorized the end-to-end run and continuation. Source 2da4eb9; fresh baseline and saved ht02-start.flp pinned locally. Six simulated scenarios passed (cut/boost retained, Kick/Master rejection restored, no-change, abstention), with no live operations. The first live start timed out before provider/write; FL log then showed one ok inspection followed by repeated invalid type messages, consistent with reply feedback. Owner corrected MIDI routing and reloaded. Resumed start made one Claude call and one admitted -1.5 dB Bass write, then suspended. Achieved fader change -1.500049 dB. Owner exported six candidate WAVs into baseline-export; they were copied to staging and exact workspace names without altering original baseline/project. Bass RMS change -1.500049 dB; fresh Kick RMS change approximately -1.33e-8 dB; Master peak -6.471598 dBFS. First continuation invocation omitted .env and refused for missing credential before verification. Corrected invocation exited 0, technically_accepted, accepted_edits_retained; total one decision, one attempt, one write, zero recovery, one acceptance. No extra model call. This establishes the engineering loop, not fault detection or musical/perceptual improvement. Evidence: study live/HT02/exploratory-trial-001, including immutable pins, export-check and completed evidence hashes. No commit/push or automatic project save.
+
+
+### 2026-12-02T21:48:03.929917+00:00 — HT02 accepted project Save As recorded
+
+Owner reports Save As complete. Found baseline-export/ht02-exploratory-001-accepted.flp (59482 bytes), SHA-256 206bdd0a4438a931042901ed31a745448586d10ac338ff567649675bb78dc8f2. Original ht02-start.flp still matches its pre-live pin. File presence/hash verified; saved parameters not independently decoded. Record: live/HT02/exploratory-trial-001/saved-project.json. No provider, MIDI, export, continuation or automatic save performed.
+
+
+### 2026-12-02T21:50:23.018811+00:00 — HT02 trial 001 completion documentation
+
+Added the completed engineering case report; updated run-specific status, parent-plan completion and package README. Original preparation.json and execution evidence remain historical and unchanged. Documentation explicitly records the failed start, MIDI correction, missing-credential refusal, export-location deviation, six actual simulated scenarios, technical acceptance and separate Save As. No claim of musical improvement, independent diagnosis, live boost verification or live failed-candidate recovery. No provider/MIDI/audio operation or source-code change. Reference/listening evaluation remains pending.
+
+
+### 2026-12-02T21:54:06.876794+00:00 — HT02 informal owner listening feedback
+
+Owner reports the accepted result sounds better and close to the reference because Bass is less loud, but remains slightly too loud. Recorded as non-blind subjective feedback, not a controlled comparison, measured reference match or independent perceptual validation. Added to the trial report and local owner-listening-feedback-001.json. No further live operation or parameter change.
+
+
+### 2026-12-02T21:56:40.910729+00:00 — HT02 post-run descriptive reference comparison
+
+Owner authorized offline comparison after reporting improvement. Read only the original reference WAVs and identifying project README, not the private case key. Bass positive whole-clip RMS gap reduced 3.127884576 to 1.627835959 dB (about 47.96% of absolute dB gap). This is a partial level correction towards the reference, not full recovery or measured perceptual improvement. Six-role values, method and hashes preserved in evaluation/ht02-exploratory-001-reference-v001. No normalization, new threshold, provider call, MIDI operation or input modification. The descriptive comparison is post-hoc on a known development case.
+
+
+### 2026-12-02T22:03:13.998134+00:00 — HT02 follow-up specification and passive comparators
+
+Owner requested Bass-down/unchanged tests and a simple comparator. Specified fixed order, unchanged agent settings/guards, descriptive reference metrics and no retries for unwanted answers. Created preparation-only trial002/003 folders. Current calibrated fader range may exclude Bass-down/unchanged starts; actual read-only inspection and supported explicit case/journal transition are prerequisites, not an excuse to change the mix or erase history. Added passive B0 no-change and B1 existing-screen plus fixed 0.5 dB cut; no invented balance norm or new detector threshold. Six unittest methods (eight exclusion subcases) pass on synthetic packets. B1 cannot boost. Both yield no change on trial001 archived public packet (no screened candidate), recorded as retrospective and unexecuted. Source unchanged; no provider, MIDI, render, calibration or live write. Policy/plan pins saved under evaluation/ht02-comparison-baselines-v001. Full parser/gate replay and executor integration of passive proposals remain unimplemented and are not claimed.
+
+
+### 2026-12-02T22:08:12.295431+00:00 — HT02 Bass-down starting inspection
+
+Owner opened a disposable project copy and set the neutral title. One approved read-only inspection matched HT02 Live Calibration v001, insert5 Bass, build5654/API45. Start normalized 0.6958750002086163, dB -3.035006284713745, outside existing HT02 operating range [0.80,0.995]. One send/reply, no provider/write or journal reset. Trial002 is not live-ready: calibration/profile extension and explicit supported case transition are required. The starting mix was not changed to fit the profile. Evidence: live/HT02/exploratory-trial-002/start-inspection-001.json and readiness.json.
+
+
+### 2026-12-02T22:10:49.078874+00:00 — Proposed HT02 wider range and explicit case sessions
+
+After the Bass-down inspection showed normalized0.695875 below the v001 range, drafted a new neutral v002 scope with proposed [0.58,0.995], 15 primary points/two directional visits each, 60 probes plus exact restoration. Same tolerances and single HT02 restart guard; no new live authorization. New scope identity preserves old conversion/profile/journal semantics. Proposed explicit per-saved-case session journals with prior-terminal/unresolved-history review, not resetting the existing accepted journal or adding a generic rebase tool. W1 calibration then accepted-evidence-gated W2 production extension. No code, installation, provider or MIDI operation performed. Specification: 2026-12-02-ht02-wide-range-calibration-and-case-sessions.md.
+
+
+### 2026-12-03T09:55:23.480188+00:00 — HT02 W1: digest-bound v2 calibration plan (implemented, uncommitted)
+
+Implemented W1 of 2026-12-02-ht02-wide-range-calibration-and-case-sessions.md tests first; uncommitted for review. Plan `ht02-mixer-cal-v2`: title HT02 Live Calibration v002, insert5 Bass, build5654/API45, start pinned to trial002's read-only reading (normalized 0.6958750002086163, dB -3.035006284713745), range [0.58,0.995], 15 primary points with `[0.56, p, 1.00, p]` visits (60 probes and one exact restoration), v1 tolerances and hypothesis. Digest 3e67adb14395dc696f3cce34f76ef75cfbc6e5e26f2470a202a8e715ee014570, reconstructed independently from the specification. Added as a third SCOPED_PLANS entry and as operator-helper choice `--plan ht02-v2` with its own digest; the default remains ht01. The choice uses the existing HT02_GUARD_PATH (record kind ht02_calibration_guard, naming the v2 plan); unresolved v1 blocks v2 and v2 blocks v1. The runner, evaluator and device script were already plan-generic and are unchanged. The v002 title has no conversion, so production dB writes and restorations stay refused there; W2 and the case sessions are not implemented. Source and device protocol copies are byte-identical; the snapshot pin moved deliberately from 61d0dd01... to 449dcf85.... Compatibility against HEAD: HT01 and HT02 v1 plan entries and digests are unchanged, and 90 existing command byte strings are identical. One refusal changes its error code: a v1 probe altered to name the now-known v2 plan ID fails as `plan` instead of `field`; it is still invalid. Tests: new test_ht02_v2_calibration.py, 49 tests. They cover malformed and near-miss plan values, cross-plan commands and projects, order, exact start, uncertainty, replay, lost replies, a spliced v1 reply, evaluation never under another plan, exact restoration, helper selection and digests, and guard sharing. Five mutants (separate guard, v1 digest, v1 start, v1 title, altered staging) were all caught. Affected suites and the architecture tests passed, 1111 in all. A first full-suite run was interrupted at 29% when its session ended, so its result is unrecoverable; its partial log is retained. One fresh isolated full suite: 8434 passed, 4 skipped (platform-only), exit 0. Limit: the device's in-memory uncertainty latch is per plan ID, so within one FL session only the persistent helper guard blocks v2 after an uncertain v1 write. Simulation only: no installation, reload, MIDI, provider call, project edit or live calibration. Installation, a fresh v002 inspection and the 61-write calibration each need separate authorization.
+
+
+### 2026-12-03T10:10:39.496637+00:00 — Authorized W1 device protocol installation
+
+Owner authorized installation after reviewed W1 commit 0ec7697ca353dbf4bea97e3244df3ed2a18ffe1f. Backed up installed device pair under live/HT02/device-installation-003/before; replaced only thesis_bridge_protocol.py. Installed pair matches repository, protocol SHA-256 449dcf85cf1a4f8ceba3c4e8e5fd613f15e570835d067278af82265f95765f72. Device script unchanged. Reload remains pending; disk hashes do not prove which code FL Studio has loaded. No provider, MIDI command, fader write or calibration performed.
+
+
+### 2026-12-03T10:16:37.569557+00:00 — HT02 v002 exact-start inspection
+
+After owner changed title/reloaded the installed W1 bridge, one read-only inspection matched HT02 Live Calibration v002, insert5 Bass, build5654/API45 and exact pinned start normalized0.6958750002086163 / -3.035006284713745 dB. No provider or fader write. Inspection evidence and saved-project/guard readiness are under live/HT02/exploratory-trial-002/. Live calibration still needs separate authorization.
+
+
+### 2026-12-03T10:19:29.628738+00:00 — Authorized HT02 v2 calibration completed
+
+One owner-authorized run ht02v2cal20261203a of ht02-mixer-cal-v2 completed: 60 probes, one planned restoration, initial/final inspections. Repository evaluator H_accepted; independent standard-library sequence/numerical check agrees. Maximum normalized stored error 4.470348535789981e-10; maximum primary curve error 2.3941968638752087e-6 dB; repeats identical; exact final start normalized0.6958750002086163 / -3.035006284713745 dB. Persistent HT02 guard released after valid evidence/clean cleanup. Evidence: live/HT02/calibration-v002-001, including script, log, both results and hashes. No provider, retry or production-profile change. Proposed range [0.58,0.995] remains awaiting owner adoption; sampled points in one session, interpolation by H assumed, not drift/perceptual validation. W2 remains unimplemented.
+
+
+### 2026-12-03T10:20:24.143405+00:00 — Owner adopted HT02 v2 sampled range and authorized W2 implementation
+
+Owner approved normalized [0.58,0.995] after accepted calibration ht02v2cal20261203a and independent recomputation, and authorized Claude to implement W2 for review. Sampling/interpolation limits remain. Approval does not authorize installation or any new live write/trial. Separate approval record: live/HT02/calibration-v002-001/owner-range-approval.json; earlier frozen calibration records remain unchanged.
+
+
+### 2026-12-03T10:55:03.176492+00:00 — HT02 W2: v002 two-way calibrated profile and conversion (implemented, uncommitted)
+
+Implemented W2 tests first from 2026-12-02-ht02-wide-range-calibration-and-case-sessions.md, after calibration ht02v2cal20261203a of plan ht02-mixer-cal-v2. The stored log's hash matches its record, and the repository evaluator, rerun here on that log, again gives H_accepted for [0.58,0.995] with max error 2.39e-6 dB and repeat difference 0.0 dB. The owner approved the range (study live/HT02/calibration-v002-001). Added the fourth wire conversion fl-mixer-h125-ht02-v2: exact v002 title, insert5 Bass, build5654/API45, range [0.58,0.995] compared exactly, two-way with the v1 magnitude limits 0.1–3 dB. Added the literal profile ht02-live-calibration-v002 (conversion ref fl-mixer-h125-ht02/v2), appended to PROFILE_NAMES and therefore selectable in tool schema 2. Limits, tolerances, no-op behaviour, the sub-minimum refusal and recovery are equal to HT02 v1's. Pins captured from 0ec7697 before the change show the HT02 v1 profile encodings, the v1 bounds and the v1 command bytes are unchanged; the earlier cut-only pins also pass. No prompt, decision-schema, threshold, guard or core-record change. The device script is unchanged; source and device protocol copies are identical, with the snapshot pin moved deliberately to 709bce6f.... Three tests were revised deliberately: S2 exactly-three-profiles, W1 v2-plan-grants-no-production-write, and the snapshot pin. New test_ht02_v2_two_way_profile.py has 76 tests: both directions, ±0.1 and ±3 dB through gate, wire and device, range ends, out-of-range starts and targets, exact restoration, a lost reply that blocks further writes, journal reopen and replay, journal/profile separation in both directions, and schema-2 selection. Five mutants were all caught. Affected suites plus architecture: 1642 passed. One isolated full suite: 8510 passed, 4 skipped (platform-only), exit 0; log at study live/HT02/w2-review-001/full-suite.txt. ADR-056 (Proposed). Simulation only; nothing was installed, reloaded or run live. The device protocol update, reload and the trial002 package each need separate authorization. Case-session journals are not implemented.
+
+
+### 2026-12-03T11:04:16.431040+00:00 — Authorized W2 device protocol installation
+
+Owner authorized installation after reviewed W2 commit d64c26dfa97c28eb65bff1a57e2b83e31ab5d9e3. Backed up installed device pair under live/HT02/device-installation-004/before; replaced only thesis_bridge_protocol.py. Installed pair matches repository, protocol SHA-256 709bce6f229a85343fc3c551ee6922dbd675d2c1399947e8ab83eae11d175ddf. Device script unchanged. Owner reload pending; disk hashes do not establish loaded code. No provider, MIDI command, fader write or live trial.
+
+
+### 2026-12-03T11:20:19.377723+00:00 — HT02 trial002 exact offline package ready
+
+Owner reported W2 reload and completed a separate saved neutral v002 project plus fresh split starting exports. Verified six PCM_16 stereo44100Hz/1365677-frame WAVs and FLP neutral-title bytes; original files preserved, neutral copies created. Master peak -6.747886469dBFS. Prepared schema4 run ht02-exploratory-002 with new literal profile ht02-live-calibration-v002; prompt/criteria/public context/provider/budgets unchanged from trial001, no target/direction/magnitude prescribed. Explicit separate saved-case authority ../journal/ht02-case-session-002.sqlite declared but not created. Prior terminal accepted trial001 and read-only controller state reviewed: no unresolved/blocked conversions; old journal/store hashes preserved. Ten exact-package simulations passed with fake FL/provider and blocked network, including both retained directions, two guard rejections/restoration, no change/abstention, subminimum and out-of-bounds refusal. Preview screened for preparation labels/paths; passive comparator previews are labelled simulated, not actual baseline executions. Source/device/project/input/config pins frozen; verify.py before-live passes at d64c26d. No provider, MIDI, live write, run store or new journal created during this preparation. Package: live/HT02/exploratory-trial-002. Live start and continuation still require authorization.
+
+
+### 2026-12-03T11:22:47.254970+00:00 — Authorized HT02 exploratory trial002 live start
+
+Exact package verify.py before-live passed. Owner authorized one live start with automatic recovery. Run ht02-exploratory-002 passed fresh checks, made one Claude call and admitted +1.5dB exploratory Bass gain. Confirmed fader before -3.035006284713745dB / normalized0.6958750002086163, after -1.5343387126922607dB / normalized0.7468750001862645 (achieved +1.5006675720214844dB). One attempt/write, zero recovery; suspended for manual export, not yet accepted. This is the first live HT02 v2 production boost. Exact request/packet, response record, selected events, consistent SQLite backups and passive comparator outputs preserved under live-start/. Prepared condition/filename markers absent from outbound request. No reference read and no second decision. Both comparator suggestions remain passive/unexecuted. Owner export and authorized continuation still required.
+
+
+### 2026-12-03T11:24:37.358811+00:00 — HT02 trial002 candidate export check
+
+Owner reports export complete. Six ht02-after WAVs found beside the start exports, copied without modifying originals into staging-after and Bass/Kick/Master exact workspace names; hashes and PCM_16 stereo44100Hz/1365677-frame format checked. Bass RMS change 1.5006591526387716 dB; Kick -1.5053643664941774e-08 dB; Master peak -6.747886468569758 dBFS. Informational measurements, not runtime acceptance. Prior immutable check passed. Evidence export-check.json. No provider/MIDI or continuation during check. Separate continuation approval pending.
+
+
+### 2026-12-03T11:29:56.374422+00:00 — Authorized HT02 trial002 continuation accepted
+
+Owner authorized continuation after export checks. Immutable verification passed. daw continue exited0, technically_accepted / accepted_edits_retained; one decision, one attempt/write, zero recovery, one acceptance,31.843s active time. Bass boost achieved +1.500668dB; exported Bass RMS +1.500659dB; Kick delta -1.5054e-8dB, Master peak -6.747886469dBFS; both guards passed. No additional Claude call. Final records, verification, consistent journal/store snapshots and hashes preserved; completed report 2026-12-03-ht02-exploratory-trial-002-results.md. Both passive exact-packet comparators proposed no change; neither executed. Separate accepted project Save As and post-run reference/listening evaluation pending. Opposite choices in the two development cases are not a reliability or perceptual validation claim.
+
+
+### 2026-12-03T11:32:54.445114+00:00 — HT02 trial002 saved project and offline reference comparison
+
+Owner saved separate accepted FLP, hash 7e3d5fe10a5efe5af613c8036f39ab11ac91c48146dbf55a21b83f0942712822; starting FLP unchanged. Frozen execution hashes still verify. Same original approved reference and whole-clip RMS formula as trial001: Bass signed gap -2.941873 to -1.441214dB, 51.01% reduction in absolute dB gap; still below reference. Both passive comparators chose no change, whose initial audio retains the starting error. This is descriptive level agreement on one known development condition, not perceptual validation or extra executed controller trials. Saved/evaluation records and report appended; no provider/MIDI/audio modification.
+
+
+### 2026-12-03T11:39:58.262844+00:00 — HT02 trial003 saved copy and starting inspection
+
+Owner reports saving the disposable unchanged-case copy. Located ht02-exploratory-003-start.flp, SHA-256 507a0bbfc81cba027fdc795416b254ac648851bf3448f7ee7a3a05d674035b9e, neutral v002 title bytes present. One read-only inspection matched title/insert5Bass/build5654/API45 and read normalized0.7967499997466803 / -0.09311787039041519dB, inside approved v2 range. No provider, write or journal reset. Fresh baseline export and offline package remain pending; live trial not authorized. Evidence under live/HT02/exploratory-trial-003.
+
+
+### 2026-12-03T11:43:45.764831+00:00 — HT02 trial003 exact offline package ready
+
+Owner exported the fresh unchanged-case baseline. Saved start FLP unchanged; six WAVs PCM_16 stereo44100Hz/1365677frames verified; Master peak -6.747886469dBFS. Prepared neutral input copies, schema4 configuration and explicit new saved-case journal declaration (not created). Both prior terminal snapshots/results and read-only controller states checked, no unresolved/blocked commands; histories pinned unchanged. Prompt/context/criteria/budgets/provider settings match trial002; no condition label or expected no-change answer inserted. Ten exact-package scripted/fake-host simulations passed; source/input/project/device pins frozen. Simulated request preview screened for preparation filenames/labels; passive comparator previews labelled simulation only. No provider, live write or new journal during preparation. Live start still needs authorization. Package live/HT02/exploratory-trial-003.
+
+
+### 2026-12-03T11:48:47.690416+00:00 — Authorized HT02 trial003 live start: change on unchanged case
+
+Exact before-live package check passed. Owner authorized one live start. Claude chose +1.5dB exploratory Bass gain on the unchanged development condition; valid/admitted production write confirmed. Fader -0.09311787039041519 to1.4076735973358154dB (achieved +1.5007914677262306dB). One decision/write, zero recovery; suspended for export, not yet accepted. This is a change on the unchanged condition and must be retained as a negative selectivity observation, not retried until no-change appears. No musical-improvement claim. Request/packet/raw response record/response JSON, snapshots, exact-packet passive policies and hashes saved under live-start/. Zero screened candidates; both passive policies propose no change. Owner candidate export and separate continuation authorization pending. No reference read during start.
+
+
+### 2026-12-03T11:51:36.751516+00:00 — HT02 trial003 candidate export check
+
+Owner reports export complete. Six candidate WAVs found under baseline-export, correct PCM_16 stereo44100Hz/1365677-frame format; originals preserved and exact Bass/Kick/Master copies prepared. Bass RMS change 1.5007860664575468dB, Kick -5.992522034148351e-09dB, Master peak -6.507970344010239dBFS. These informational levels do not establish technical acceptance or justify the action on the unchanged case. No provider/MIDI/continuation during check. Separate continuation approval pending; evidence export-check.json.
+
+
+### 2026-12-03T11:54:32.582766+00:00 — Authorized HT02 trial003 continuation: technically retained edit on unchanged case
+
+Immutable package check passed. Owner-authorized continuation exited0, technically_accepted / accepted_edits_retained; one decision, one attempt/write, zero recovery, one acceptance,38.578s active time. Bass +1.500786dB by exported RMS; fresh Kick delta -5.9925e-9dB; Master peak -6.507970344dBFS. Both guards passed. No extra Claude call. This is a change on the unchanged owner-designated case, a negative selectivity observation despite technical retention. The rationale sought to narrow a Kick/Bass RMS gap without an established ideal relation. Both exact-packet passive policies return no change, not separately executed baseline runs. Final verification, trace snapshots, database backups and hashes saved; completed report/RESULT.md written. Separate saved-result FLP and post-run reference/listening evaluation pending. No new threshold, retry or prompt change.
+
+
+### 2026-12-03T11:58:16.549854+00:00 — HT02 trial003 saved result, default-setting preference and reference comparison
+
+Owner saved separate result FLP (f1592767a195be1123b3e2981f3521741aa4d85f32358612460b9eefb8f73925); starting FLP unchanged. Owner prefers default Bass setting, recorded as informal non-blind feedback without assigning a numeric default or resetting live state. Post-run same-method reference check: start Bass RMS exactly matches reference at stored precision; retained candidate 1.500786dB above it. Absolute reference-level error worsens from0 to1.500786dB; percentage undefined from zero baseline. Both passive no-change outputs retain zero starting error. Evaluation and feedback records preserved; no provider/MIDI/audio modification.
+
+
+### 2026-12-03T11:59:15.095453+00:00 — HT02 three-condition development summary
+
+All three completed runs summarized without selecting away the negative unchanged-case result: actual gain decisions -1.5,+1.5,+1.5dB; technical guards all passed. Reference Bass RMS errors start/result: +3.127885/+1.627836, -2.941873/-1.441214,0/+1.500786dB. Both passive policies return no change on all packets; no fixed-cut action branch executed, and first comparator result retrospective. One composition/one call per condition; no accuracy/perceptual/reliability claims. Detailed table/limits and source hashes preserved in report and evaluation/ht02-three-condition-summary-v001. No live operations.
+
+
+### 2026-12-03T12:07:27.605125+00:00 — HT02 three-trial documentation/evidence checkpoint
+
+Owner approved checkpoint and Claude review. Verified all three frozen completed-execution hash manifests, created a study-local index of 239 files (hashes/sizes) and repository pointer 2026-12-03-ht02-evidence-checkpoint.json. Raw audio/projects/databases remain outside repository. Corrected summary wording from requests to recorded decisions; numeric results unchanged, original study summary preserved. Documentation checkpoint retains both favorable altered-case movements and negative unchanged-case intervention; no production code, provider/MIDI operation or prompt/rule change. Claude handoff is review-only.

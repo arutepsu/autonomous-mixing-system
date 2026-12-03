@@ -1,0 +1,14 @@
+{
+  "created_utc": "2026-12-03T12:07:27.605125+00:00",
+  "study_root": "C:\\uni\\Bachelor-Thesis\\test\\development-data\\house-mixing-study-v001",
+  "external_evidence_index": "evaluation\\ht02-three-condition-summary-v001\\evidence-index.json",
+  "external_index_sha256": "3f624eb21fe07d29c878f2aeeafafa0e83a094a954eba1640c0c24b868eb4fd8",
+  "indexed_file_count": 239,
+  "source_commits": {
+    "trial001": "2da4eb9471b74b116c5919a0be5d62dc32139485",
+    "trials002_003": "d64c26dfa97c28eb65bff1a57e2b83e31ab5d9e3"
+  },
+  "interpretation": "Technical guards passed all three; altered cases partly closer by Bass RMS, unchanged case moved away. Passive comparisons are not extra executed controller trials.",
+  "verification": "All completed-execution manifest hashes verified before snapshot.",
+  "does_not_authorize": "Rerunning spent runs, more provider calls, live edits, changing prompt/rules or installing new code."
+}

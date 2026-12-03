@@ -216,3 +216,11 @@ Study-local organization (2026-12-02): the unrun S0 tool and its test now live u
 
 
 Development-data consolidation (2026-12-02): all new HT02 operations use `C:/uni/Bachelor-Thesis/test/development-data/house-mixing-study-v001/`. S0 tooling is `live/HT02/s0-inspect-001/` under that study; authoring/calibration copies belong under `private/projects/HT02/`. Old absolute paths remain compatibility aliases, not separate data or permission to rerun anything. See `test/development-data/README.md` and the consolidation manifest for the locked trial-004 exception.
+
+
+2026-12-02 owner-approved next-step change: the standalone live four-write demonstration is skipped; its helper is preserved, unrun. See 2026-12-02-ht02-exploratory-run-001.md for the fresh-baseline exploratory trial, which supersedes the older case-001 matching requirement for this owner-selected calibrated project. No live trial authorization follows from preparation.
+
+
+## Completed first exploratory trial — 2 December 2026
+
+The owner-selected calibrated project superseded the earlier case-001 selection requirement. The separate four-write check was deliberately skipped. Run ht02-exploratory-001 completed with one freely selected -1.5 dB Bass cut, fresh Bass/Kick/Master exports and technical acceptance; one decision, one write, no recovery. A separate accepted FLP was saved and the starting FLP is unchanged. This establishes a live production cut, not a live boost, reliable diagnosis or improved mixing. See [the completed report](../../research/2026-12-02-ht02-exploratory-trial-001-results.md) for all deviations and evidence. Earlier missing-item lists describe the original planning state; this completion and the run-specific plan supersede them for trial 001. Reference/listening evaluation remains separate and pending.
