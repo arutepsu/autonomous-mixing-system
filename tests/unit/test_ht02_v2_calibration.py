@@ -105,13 +105,15 @@ def test_v2_targets_lie_on_the_fader_and_the_curve_endpoints_are_only_a_hypothes
     assert (round(h_db(low), 6), round(h_db(high), 6)) == (-6.579032, 5.452969)
 
 
-def test_the_v2_plan_grants_no_production_write():
-    """W1 is calibration only: the v002 title has no conversion, so dB writes and restorations stay refused."""
-    assert p.conversion_for_scope(TITLE, {"index": 5, "name": "Bass"}) is None
-    with pytest.raises(p.ProtocolError):
-        p.set_gain_db_command("ht02v2_db_0000", TITLE, 5, "Bass", START["normalized"], START["db"], -0.5)
-    with pytest.raises(p.ProtocolError):
-        p.restore_gain_command("ht02v2_rst_000", TITLE, 5, "Bass", 0.65, h_db(0.65), START["normalized"], START["db"])
+def test_the_v2_plan_itself_grants_no_production_write():
+    """Revised by W2 (ADR-056, 2026-12-03): the v002 title now has its own conversion, accepted from run
+    ht02v2cal20261203a for [0.58, 0.995] only; the plan's staging points still grant nothing."""
+    assert p.conversion_for_scope(TITLE, {"index": 5, "name": "Bass"}) == p.HT02_V2_CONVERSION_ID
+    for staging in STAGING:
+        with pytest.raises(p.ProtocolError):
+            p.set_gain_db_command("ht02v2_db_0000", TITLE, 5, "Bass", staging, h_db(staging), -0.5)
+        with pytest.raises(p.ProtocolError):
+            p.restore_gain_command("ht02v2_rst_000", TITLE, 5, "Bass", 0.65, h_db(0.65), staging, h_db(staging))
     # v001's production conversion keeps its range: the v2 start is outside it.
     assert not p.conversion_admits(p.HT02_CONVERSION_ID, START["normalized"])
 

@@ -146,8 +146,8 @@ HT02_PLAN_DIGEST = hashlib.sha256(HT02_PLAN_JSON.encode("ascii")).hexdigest()
 # before live writes. It runs on a separately saved, owner-renamed copy, so the v1 title, plan, conversion and records
 # keep their meaning, and the exact title keeps the closed mapping unambiguous. The start is trial002's read-only
 # inspection (exploratory-trial-002/start-inspection-001.json); a fresh v2-title inspection must equal it exactly, and
-# any other reading needs a revised plan. Like v1 it grants no production conversion: the v2 title has none, so
-# set_gain_db and restore_gain stay refused there. It shares the one HT02 scope guard of the operator helper.
+# any other reading needs a revised plan. The plan itself grants no production conversion; the separate HT02 v2
+# conversion below (W2) was added only after its accepted run. It shares the one HT02 scope guard of the operator helper.
 HT02_V2_PLAN_ID = "ht02-mixer-cal-v2"
 HT02_V2_TITLE = "HT02 Live Calibration v002"
 HT02_V2_START = {"normalized": 0.6958750002086163, "db": -3.035006284713745}
@@ -233,7 +233,19 @@ HT02_CONVERSION_PLAN = HT02_PLAN_ID
 HT02_CONVERSION_RANGE = HT02_RANGE
 HT02_CONVERSION_SCOPE = {"project_title": HT02_TITLE, "insert": HT02_INSERT, "fl_version": HT02_BUILD,
                          "api": HT02_API}  # fmt: skip
-DB_CHANGE_MAGNITUDE = (0.1, 3.0)  # |requested change| in dB for the two-way conversion, inclusive
+DB_CHANGE_MAGNITUDE = (0.1, 3.0)  # |requested change| in dB for the two-way conversions, inclusive
+
+# Fourth calibrated conversion (W2 of plan 2026-12-02-ht02-wide-range-calibration-and-case-sessions): the same curve H,
+# accepted by the live run ht02v2cal20261203a of plan ht02-mixer-cal-v2 (verdict H_accepted, max |H - read-back|
+# 2.4e-6 dB at the 15 primary points, exact restoration) and owner-approved for normalized [0.58, 0.995] on exactly the
+# v002 title, insert, build and API, compared exactly. Two-way with DB_CHANGE_MAGNITUDE, like the HT02 v1 conversion,
+# whose ID, scope and range are unchanged; the staging points 0.56 and 1.00 grant nothing. The exact title selects it.
+HT02_V2_CONVERSION_ID = "fl-mixer-h125-ht02-v2"
+HT02_V2_CONVERSION_PLAN = HT02_V2_PLAN_ID
+HT02_V2_CONVERSION_RANGE = HT02_V2_RANGE
+HT02_V2_CONVERSION_SCOPE = {"project_title": HT02_V2_TITLE, "insert": HT02_INSERT, "fl_version": HT02_BUILD,
+                            "api": HT02_API}  # fmt: skip
+TWO_WAY_CONVERSIONS = (HT02_CONVERSION_ID, HT02_V2_CONVERSION_ID)
 
 _ID = re.compile(r"[A-Za-z0-9_-]{8,64}")
 _INSPECT_OBSERVED = {"project_title", "fl_version", "api", "insert", "gain"}
@@ -367,6 +379,8 @@ def conversion_for_scope(project_title: str, insert: dict) -> str | None:
         return HT01_CONVERSION_ID
     if project_title == HT02_CONVERSION_SCOPE["project_title"] and insert == HT02_CONVERSION_SCOPE["insert"]:
         return HT02_CONVERSION_ID
+    if project_title == HT02_V2_CONVERSION_SCOPE["project_title"] and insert == HT02_V2_CONVERSION_SCOPE["insert"]:
+        return HT02_V2_CONVERSION_ID
     return None
 
 
@@ -378,15 +392,17 @@ def conversion_scope(conversion: str) -> dict:
         return HT01_CONVERSION_SCOPE
     if conversion == HT02_CONVERSION_ID:
         return HT02_CONVERSION_SCOPE
+    if conversion == HT02_V2_CONVERSION_ID:
+        return HT02_V2_CONVERSION_SCOPE
     raise ValueError(f"unknown conversion {conversion!r}")
 
 
 def conversion_admits(conversion: str, v: float) -> bool:
     """Whether normalized ``v`` lies in the conversion's calibrated range: the existing one keeps its 1e-9 rounding,
-    HT01 and HT02 compare exactly."""
+    HT01 and both HT02 conversions compare exactly."""
     if conversion == CONVERSION_ID:
         return in_conversion_range(v)
-    if conversion in (HT01_CONVERSION_ID, HT02_CONVERSION_ID):
+    if conversion in (HT01_CONVERSION_ID, *TWO_WAY_CONVERSIONS):
         low, high = conversion_range(conversion)
         return low <= v <= high
     raise ValueError(f"unknown conversion {conversion!r}")
@@ -395,7 +411,7 @@ def conversion_admits(conversion: str, v: float) -> bool:
 def conversion_range(conversion: str) -> tuple:
     """The calibrated normalized range of a known conversion."""
     ranges = {CONVERSION_ID: CONVERSION_RANGE, HT01_CONVERSION_ID: HT01_CONVERSION_RANGE,
-              HT02_CONVERSION_ID: HT02_CONVERSION_RANGE}  # fmt: skip
+              HT02_CONVERSION_ID: HT02_CONVERSION_RANGE, HT02_V2_CONVERSION_ID: HT02_V2_CONVERSION_RANGE}  # fmt: skip
     if conversion not in ranges:
         raise ValueError(f"unknown conversion {conversion!r}")
     return ranges[conversion]
@@ -567,17 +583,17 @@ def ht02_probe_command(command_id_: str, expected: dict, step) -> dict:
 def _validate_db(message: dict) -> None:
     """Conversion ID and scope, change bounds, start inside the range and on the curve, the shared target, its range.
 
-    Existing conversions accept cuts only (DB_CUT_RANGE); the HT02 conversion accepts a cut or a boost whose magnitude
-    lies in DB_CHANGE_MAGNITUDE (ADR-055).
+    The cut-only conversions accept cuts only (DB_CUT_RANGE); the two HT02 conversions accept a cut or a boost whose
+    magnitude lies in DB_CHANGE_MAGNITUDE (ADR-055, ADR-056).
     """
     conversion = message["conversion"]
-    if conversion not in (CONVERSION_ID, HT01_CONVERSION_ID, HT02_CONVERSION_ID):
-        raise ProtocolError("conversion", f"conversion must be {CONVERSION_ID}, {HT01_CONVERSION_ID} or "
-                                          f"{HT02_CONVERSION_ID}")  # fmt: skip
+    if conversion not in (CONVERSION_ID, HT01_CONVERSION_ID, *TWO_WAY_CONVERSIONS):
+        raise ProtocolError("conversion", f"conversion must be one of {CONVERSION_ID}, {HT01_CONVERSION_ID}, "
+                                          f"{HT02_CONVERSION_ID} or {HT02_V2_CONVERSION_ID}")  # fmt: skip
     if conversion_for_scope(message["project_title"], message["insert"]) != conversion:
         raise ProtocolError("conversion_scope", "the conversion is calibrated only for its project title and insert")
     span = conversion_range(conversion)
-    two_way = conversion == HT02_CONVERSION_ID
+    two_way = conversion in TWO_WAY_CONVERSIONS
     expected = _gain(message["expected"], "expected")
     change = _number(message["intended_db_change"], "intended_db_change")
     target = _number(message["target_normalized"], "target_normalized")

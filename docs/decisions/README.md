@@ -63,6 +63,7 @@ One file per decision, named `NNNN-short-title.md`. Accepted ADRs are not edited
 | [053](0053-checked-reasoning-instructions.md) | Checked reasoning instructions (prompt v7) | 2026-12-01 | Proposed; instruction text only |
 | [054](0054-midi-transport-startup-settle-time.md) | MIDI transport startup settle time | 2026-12-02 | Proposed; empirical mitigation of lost replies |
 | [055](0055-ht02-two-way-calibrated-profile.md) | HT02 two-way calibrated DAW profile | 2026-12-02 | Proposed; extends ADR-044 to three profiles, one two-way |
+| [056](0056-ht02-v2-calibrated-profile.md) | HT02 v002 two-way calibrated DAW profile | 2026-12-03 | Proposed; a fourth literal profile and conversion for the wider HT02 v002 scope |
 
 ## Template
 

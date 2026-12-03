@@ -106,8 +106,10 @@ def sha(text):
 # --- 1. record and profile selection --------------------------------------------------------------------------------
 
 
-def test_exactly_three_named_profiles_are_supported():
-    assert profiles.PROFILE_NAMES == ("bass-bridge-test-v1", "ht01-live-calibration-v001", "ht02-live-calibration-v001")
+def test_the_three_earlier_profiles_keep_their_names_and_order():
+    # Revised by ADR-056 (W2, 2026-12-03): a fourth, HT02 v002 profile follows them (test_ht02_v2_two_way_profile.py).
+    assert profiles.PROFILE_NAMES[:3] == (
+        "bass-bridge-test-v1", "ht01-live-calibration-v001", "ht02-live-calibration-v001")  # fmt: skip
     assert profiles.supported_profile("ht02-live-calibration-v001", reference=REFERENCE) == ht02_profile()
 
 

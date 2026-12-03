@@ -71,3 +71,24 @@ Implemented tests first; uncommitted for review. Nothing installed, reloaded or 
 - **Unchanged.** The runner, evaluator and device script were already plan-generic and needed no code change. HT01 and HT02 v1 plan identities, digests, conversions and command bytes are unchanged. The v002 title has no conversion, so `set_gain_db` and `restore_gain` stay refused there. The source and device protocol copies are byte-identical; the snapshot pin moved deliberately from `61d0dd01...` to `449dcf85...`.
 - **Limit.** The device's in-memory uncertainty latch is keyed by plan ID. Within one FL session, an uncertain v1 write does not block a v2 probe at the device. The persistent scope-wide helper guard does block it. W1 does not change the device latch.
 - **Next steps.** Each needs separate authorization: device protocol installation and owner reload, one fresh inspection of the v002 copy, then the 61-write calibration and its independent evaluation.
+
+
+## Live W1 evidence — 3 December 2026
+
+After installation/reload and an exact v002-title read-only start check, owner authorized one 61-write calibration. Run ht02v2cal20261203a completed with H_accepted, 15 points/two visits each, 60 probes plus exact restoration. Independent saved-log computation agrees: primary curve error <=2.3942e-6 dB, repeat difference0, target error <=4.4704e-10 normalized. Final inspect equals the pinned start exactly; scope guard released. Evidence under live/HT02/calibration-v002-001. Owner adoption of [0.58,0.995] is still pending. W2/profile production extension and case sessions remain unimplemented; no wider production permission follows from this entry.
+
+
+## Owner adoption — 3 December 2026
+
+Owner adopted the sampled normalized range [0.58,0.995] and authorized tests-first W2 implementation for review after accepted live evidence and independent recomputation. This supersedes pending-adoption statements above. Installation and live execution remain separately unauthorized. See calibration-v002-001/owner-range-approval.json for the receipt-time record.
+
+## W2 implementation status (2026-12-03)
+
+Implemented tests first after calibration `ht02v2cal20261203a` (repository evaluator `H_accepted`, independently recomputed) and the owner's approval of normalized [0.58, 0.995]; recorded in ADR-056 (Proposed). Uncommitted for review. Nothing installed, reloaded or run live; no MIDI, provider call or project edit. The text above is unchanged; only this section was added.
+
+- **Conversion.** `fl-mixer-h125-ht02-v2`, selected only by the exact v002 title and insert 5 `Bass` (build 5654 / API 45). Range [0.58, 0.995], compared exactly. Two-way, with the same 0.1–3 dB magnitude limits as HT02 v1.
+- **Profile.** `ht02-live-calibration-v002`, appended to the profile names and selectable explicitly in tool schema 2. Limits, tolerances, no-op behaviour, the sub-minimum refusal and recovery equal the v1 profile's; only the title, conversion and ranges differ.
+- **Unchanged.** The v001 declaration, the stored encodings and bounds of the existing profiles, HT02 v1 and older command bytes, schema 1 and the default selection, prompts, the decision schema, thresholds and guards. Pins were captured from 0ec7697 before the change.
+- **Not implemented.** The case-session journals of this specification. Each trial package must still declare its own journal authority.
+- **Evidence.** The new test file has 76 tests, and five mutants were all caught. The affected suites plus architecture tests passed, 1642 in all. One isolated full suite: 8510 passed, 4 skipped, exit 0; its log is retained at study `live/HT02/w2-review-001/full-suite.txt`.
+- **Next steps.** Each needs separate authorization: the device protocol update and owner reload, then the reviewed trial002 baseline and session package.

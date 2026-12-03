@@ -50,7 +50,7 @@ def test_frozen_research_protocol_is_unchanged_and_the_runtime_snapshot_is_pinne
 
 # runtime v2 + HT01 calibration plan + HT01 production conversion (2026-11-26) + HT02 calibration plan (S1, 2026-12-02;
 # previous pin 7d5ddd6f...) + HT02 two-way conversion (S2, ADR-055; previous pin 69affcec...); old parity stays pinned
-RUNTIME_PROTOCOL_V2_SHA256 = "449dcf85cf1a4f8ceba3c4e8e5fd613f15e570835d067278af82265f95765f72"  # + HT02 v2 calibration plan (W1; previous pin 61d0dd01...)
+RUNTIME_PROTOCOL_V2_SHA256 = "709bce6f229a85343fc3c551ee6922dbd675d2c1399947e8ab83eae11d175ddf"  # + HT02 v2 conversion (W2, ADR-056; previous pins 61d0dd01... W1 449dcf85...)
 
 
 def _corpus():
