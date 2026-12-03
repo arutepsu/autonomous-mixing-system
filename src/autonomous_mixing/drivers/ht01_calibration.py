@@ -2,7 +2,8 @@
 
 Run only after device installation and live writes are separately authorized.
 No automatic installation, retries, profile adoption, or recovery of unknown writes.
-``--plan`` selects the pinned plan (default ``ht01``, unchanged); each scope has its own persistent guard.
+``--plan`` selects the pinned plan (default ``ht01``, unchanged); each scope has its own persistent guard, and every
+HT02 plan version (``ht02``, ``ht02-v2``) shares the one HT02 guard.
 """
 
 import argparse
@@ -32,13 +33,18 @@ GUARD_PATH = Path(_LOCAL) / "autonomous-mixing-system" / "ht01" / "ht01-calibrat
 # version, digest, run ID and log path, so a revised HT02 plan can never bypass an unresolved HT02 attempt. The two
 # guards are independent: neither blocks nor releases the other.
 HT02_GUARD_PATH = Path(_LOCAL) / "autonomous-mixing-system" / "ht02" / "ht02-calibration.guard.json" if _LOCAL else None
-# Scope label -> (plan ID, guard path attribute). A later HT02 plan version maps to the same scope and guard.
-_SCOPES = {"ht01": (protocol.HT01_PLAN_ID, "GUARD_PATH"), "ht02": (protocol.HT02_PLAN_ID, "HT02_GUARD_PATH")}
+# Plan choice -> (plan ID, guard path attribute, guarded scope, digest attribute). A later HT02 plan version maps to the
+# same scope and guard: ht02-v2 (W1, wider calibration plan) is blocked by, and arms, the very guard v1 uses.
+_SCOPES = {
+    "ht01": (protocol.HT01_PLAN_ID, "GUARD_PATH", "ht01", "HT01_PLAN_DIGEST"),
+    "ht02": (protocol.HT02_PLAN_ID, "HT02_GUARD_PATH", "ht02", "HT02_PLAN_DIGEST"),
+    "ht02-v2": (protocol.HT02_V2_PLAN_ID, "HT02_GUARD_PATH", "ht02", "HT02_V2_PLAN_DIGEST"),
+}
 
 
-def _digest(scope):
-    """The scope's current pinned plan digest, read from the protocol module at call time."""
-    return getattr(protocol, f"{scope.upper()}_PLAN_DIGEST")
+def _digest(choice):
+    """The chosen plan's current pinned digest, read from the protocol module at call time."""
+    return getattr(protocol, _SCOPES[choice][3])
 
 
 def _constant(value):
@@ -125,8 +131,8 @@ def main(argv=None):
     if _HELD:
         print("REFUSED: MIDI cleanup failed earlier in this process; check MIDI before using a new process")
         return 4
-    plan_id, guard_attribute = _SCOPES[args.plan]
-    label = args.plan.upper()
+    plan_id, guard_attribute, scope, _ = _SCOPES[args.plan]
+    label = scope.upper()
     if args.authorize_plan_digest != _digest(args.plan) or args.log.exists():
         print("REFUSED: wrong plan digest or log already exists")
         return 2
@@ -147,7 +153,7 @@ def main(argv=None):
         return 4
     record = json.dumps(
         {
-            "kind": f"{args.plan}_calibration_guard",
+            "kind": f"{scope}_calibration_guard",
             "plan_id": plan_id,
             "plan_digest": _digest(args.plan),
             "run_id": args.run_id,

@@ -142,6 +142,44 @@ HT02_PLAN_JSON = json.dumps(
 )
 HT02_PLAN_DIGEST = hashlib.sha256(HT02_PLAN_JSON.encode("ascii")).hexdigest()
 
+# HT02 v2 wider calibration-only plan (W1, plan 2026-12-02-ht02-wide-range-calibration-and-case-sessions), pinned
+# before live writes. It runs on a separately saved, owner-renamed copy, so the v1 title, plan, conversion and records
+# keep their meaning, and the exact title keeps the closed mapping unambiguous. The start is trial002's read-only
+# inspection (exploratory-trial-002/start-inspection-001.json); a fresh v2-title inspection must equal it exactly, and
+# any other reading needs a revised plan. Like v1 it grants no production conversion: the v2 title has none, so
+# set_gain_db and restore_gain stay refused there. It shares the one HT02 scope guard of the operator helper.
+HT02_V2_PLAN_ID = "ht02-mixer-cal-v2"
+HT02_V2_TITLE = "HT02 Live Calibration v002"
+HT02_V2_START = {"normalized": 0.6958750002086163, "db": -3.035006284713745}
+HT02_V2_RANGE = (0.58, 0.995)
+HT02_V2_PRIMARY = (0.58, 0.60, 0.64, 0.68, 0.695875, 0.72, 0.76, 0.80, 0.84, 0.88, 0.92, 0.96, 0.98, 0.99, 0.995)
+HT02_V2_STAGING = (0.56, 1.0)
+HT02_V2_SEQUENCE = tuple(v for point in HT02_V2_PRIMARY for v in (HT02_V2_STAGING[0], point, HT02_V2_STAGING[1], point))
+HT02_V2_PLAN_JSON = json.dumps(
+    {
+        "id": HT02_V2_PLAN_ID,
+        "project_title": HT02_V2_TITLE,
+        "insert": HT02_INSERT,
+        "build": HT02_BUILD,
+        "api": HT02_API,
+        "start": HT02_V2_START,
+        "range": HT02_V2_RANGE,
+        "primary": HT02_V2_PRIMARY,
+        "staging": HT02_V2_STAGING,
+        "sequence": HT02_V2_SEQUENCE,
+        "roles": ["staging", "primary", "staging", "primary"] * len(HT02_V2_PRIMARY),
+        "hypothesis": "fl-mixer-h125-v1",
+        "stored_tolerance": 0.000001,
+        "model_tolerance_db": 0.01,
+        "repeat_tolerance_db": 0.000001,
+        "restore": "exact_initial_both_coordinates",
+    },
+    sort_keys=True,
+    separators=(",", ":"),
+    allow_nan=False,
+)
+HT02_V2_PLAN_DIGEST = hashlib.sha256(HT02_V2_PLAN_JSON.encode("ascii")).hexdigest()
+
 # The digest-bound calibration plans by plan ID: probe checks, device sessions and the runner read their scope here.
 SCOPED_PLANS = {
     HT01_PLAN_ID: {"label": "HT01", "digest": HT01_PLAN_DIGEST, "json": HT01_PLAN_JSON, "title": HT01_TITLE,
@@ -150,6 +188,9 @@ SCOPED_PLANS = {
     HT02_PLAN_ID: {"label": "HT02", "digest": HT02_PLAN_DIGEST, "json": HT02_PLAN_JSON, "title": HT02_TITLE,
                    "insert": HT02_INSERT, "build": HT02_BUILD, "api": HT02_API, "start": HT02_START,
                    "range": HT02_RANGE, "sequence": HT02_SEQUENCE},
+    HT02_V2_PLAN_ID: {"label": "HT02 v2", "digest": HT02_V2_PLAN_DIGEST, "json": HT02_V2_PLAN_JSON,
+                      "title": HT02_V2_TITLE, "insert": HT02_INSERT, "build": HT02_BUILD, "api": HT02_API,
+                      "start": HT02_V2_START, "range": HT02_V2_RANGE, "sequence": HT02_V2_SEQUENCE},
 }  # fmt: skip
 
 
