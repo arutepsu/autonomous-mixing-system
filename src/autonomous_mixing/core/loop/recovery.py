@@ -42,7 +42,7 @@ from autonomous_mixing.core.records.reconciliation import ReconciliationOutcome
 from autonomous_mixing.core.records.run import AttemptDisposition, CorrectionAttempt
 from autonomous_mixing.core.records.run_trace import OperationKind
 from autonomous_mixing.core.records.termination import TerminationReason
-from autonomous_mixing.core.records.verification import VerificationResult
+from autonomous_mixing.core.records.verification import ExploratoryFeedbackCriteria, VerificationResult
 from autonomous_mixing.core.records.verification_evidence import StateEvidence
 from autonomous_mixing.core.records.verification_routing import VerificationRoute
 
@@ -193,7 +193,14 @@ def restore_after_rejection(
         stage=FeedbackStage.RECOVERY,
         verification=ctx.verification,
         observations=copied(ctx.verification, ctx.bundles),
-        reason=(TerminationReason.RESTORATION_FAILED, "candidate rejected by verification"),
+        reason=(
+            (
+                TerminationReason.EXPLORATORY_CANDIDATE_REJECTED
+                if isinstance(progress.request.configuration.criteria, ExploratoryFeedbackCriteria)
+                else TerminationReason.RESTORATION_FAILED
+            ),
+            "candidate rejected by verification",
+        ),
     )
     stop = inner
     if not stop:
@@ -209,6 +216,11 @@ def restore_after_rejection(
             identities=identities,
             journal=journal,
             on_progress=on_progress,
+        )
+    if not stop and isinstance(progress.request.configuration.criteria, ExploratoryFeedbackCriteria):
+        stop = (
+            TerminationReason.EXPLORATORY_CANDIDATE_REJECTED,
+            "candidate failed its technical guards; the previous accepted state was restored",
         )
     return (progress, stop)
 

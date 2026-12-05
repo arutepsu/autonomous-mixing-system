@@ -441,6 +441,8 @@ def _require_binding(packet: DecisionPacket, situation: Situation, objectives=()
     """The packet must be exactly the projection of ``situation``, its objective evidence and its coverage context:
     payload contents, binding and withheld text."""
     payload, binding = project_decision_input(situation, objectives, coverage)
+    if [packet.schema.name, packet.schema.version] != json.loads(payload)["schema"]:
+        raise ValueError("the packet schema label differs from its projected payload schema")
     if packet.binding != binding:
         raise ValueError("the packet binding does not match this decision input (call, state, context, controller, "
                          "alias map or withheld text)")  # fmt: skip

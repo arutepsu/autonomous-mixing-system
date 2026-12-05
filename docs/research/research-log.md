@@ -3918,3 +3918,127 @@ All three completed runs summarized without selecting away the negative unchange
 ### 2026-12-03T12:07:27.605125+00:00 — HT02 three-trial documentation/evidence checkpoint
 
 Owner approved checkpoint and Claude review. Verified all three frozen completed-execution hash manifests, created a study-local index of 239 files (hashes/sizes) and repository pointer 2026-12-03-ht02-evidence-checkpoint.json. Raw audio/projects/databases remain outside repository. Corrected summary wording from requests to recorded decisions; numeric results unchanged, original study summary preserved. Documentation checkpoint retains both favorable altered-case movements and negative unchanged-case intervention; no production code, provider/MIDI operation or prompt/rule change. Claude handoff is review-only.
+
+
+### 2026-12-03T12:28:30.609193+00:00 — HT02 summary clarification and HT03 challenge-experiment draft
+
+Appended a clarification to 2026-12-03-ht02-three-condition-summary.md after review. (1) A fixed 1.5 dB step towards Kick whole-clip RMS predicts all three live decisions, but it is an alternative description, not a demonstrated mechanism: across the nine earlier E2 proposal-only calls on the same three conditions plus the three live calls, it matches the direction in 7 of 12, and only the live batch fits 3 of 3. All 12 chose 1.5 dB and an action. The E2 packets were variants, and prompt-7 passages were written from answers to these cases. (2) The passive comparators returned no change on every packet, and no fixed-cut branch executed, so their scope is trivial. (3) Correction: trial003's stated mix-peak bound is invalid, because boosting one stem can raise the summed peak by more than the stem gain when cancellation changes. The earlier review note accepting it is withdrawn. The measured guard result (-6.51 dBFS) is unchanged. Drafted docs/superpowers/plans/2026-12-03-ht03-proposal-only-challenge-experiment.md for review: an HT02-informed challenge experiment, not independent validation. It has four proposal-only conditions (unchanged, Bass +3, Bass -3, and a 1.0 dB offset signed to separate the fixed-step and reference directions), the fixed trial003 prompt and rules, public and hashed private predictions frozen before calls, and responses frozen before reference scoring. Status is draft only. HT03 does not exist yet. No provider call, FL Studio operation or code change was made, and no request was built.
+
+
+### 2026-12-03T12:36:57.039876+00:00 — HT03 challenge-experiment specification revision 2
+
+Revised the draft docs/superpowers/plans/2026-12-03-ht03-proposal-only-challenge-experiment.md after owner review. (1) Honest proposal-only setup: the system prompt stays byte-identical to trial003's, but the packet no longer reproduces trial003's live DAW capability or a fader reading. It follows the E2 prompt-7 representation instead: offline_application_gain coordinate, zero DAW writes and recoveries, a hypothetical attempt and render, and the E2 proposal-only statement verbatim. This is documented as a deliberate difference from trial003. (2) Genuinely data-dependent fields (coverage, candidates, decision-option availability, time ranges, roles, aliases, provenance) follow HT03's inputs. The request check compares a fixed list of fields and lists every other difference. (3) Scoring uses measured exported Bass offsets alongside the nominal preparation values (HT02 start errors were +3.127885 and -2.941873 dB for nominal +/-3 dB). Whether the 1 dB condition produces the intended disagreement is checked from the measured exports before calls. Recorded owner decisions: reuse the direction-neutral intent core if it fits HT03, updating tempo, roles and provenance as context data; a 1.0 dB challenge offset, not a perceptual threshold; five calls including one exact repeat of the unchanged case's frozen request, reported as four conditions plus one repeat; build at the HEAD current at G2, with the commit and decision-source and dependency hashes checked against trial003's recorded source. Still a draft. No request prepared and no provider call or FL operation made.
+
+
+### 2026-12-03T13:27:41.601528+00:00 — HT03 challenge-experiment specification revision 3: packet-derived response schemas
+
+Corrected the draft HT03 specification: revision 2 wrongly required each output schema to be byte-identical to trial003's. Fixed: the /system text (byte-identical), response schema autonomous_mixing.decision_response@4, and its unchanged generator (response_schema_for, provider_schema; source hashes checked at G2). Each case's schema is generated from its own packet. The request check regenerates it independently and verifies that its evidence, problem-candidate, track and objective aliases match that packet exactly in both directions, and that the schema has no_change and abstain plus exactly the propose_* variants the packet lists as available. Schema hashes are recorded per case. The repeat must carry the same packet and schema hashes. A read-only spot check regenerated trial003's recorded provider schema from its packet's aliases and options and found it equal. Still a draft. No HT03 request prepared and no provider call or FL operation made.
+
+
+### 2026-12-03T18:25:52.329352+00:00 — HT03 reference project and initial exports inventoried
+
+Owner reports a richer six-fader mix with Kick-to-Bass Peak Controller EQ link, Kick wave shaper/soft clipper, Bass multiband compression, Snare reverb and Synth delay. Located HT03_reference_v001.flp and seven WAVs (six stems plus Master) beside it. Read-only technical check: PCM_16 stereo44100Hz,2856000frames/64.761904762s, finite samples; Kick/Bass exact dual-mono, Synth/FX/Master stereo differences. No gain, RMS-gap or case-key calculation. Inventory/source hashes saved privately as ht03-initial-inventory.json; project README updated from scaffold. Actual tempo/export bounds and sample-source registration remain pending; public intent remains unapproved. No project/audio modification, provider or MIDI.
+
+
+### 2026-12-03T18:33:46.021271+00:00 — HT03 factual confirmation and latest reference archive
+
+Owner confirms126BPM/full64.7619047619-second selection. While archiving, initial hash check found Synth/Master changed since initial inventory; FLP and other stems unchanged. No source was overwritten. Kept historical initial inventory and archived the latest complete set with fresh hashes/format/finite/channel checks; change cause not established. Latest archive is private/references/HT03/baseline-a, pins in ht03-reference-confirmation.json. Five unchanged files had been copied before mismatch was noticed; completed the archive with current matching files and verified all eight against current sources. This is not a new export/repeatability test. Draft public intent awaiting owner confirmation; original unused template retained. No variants, reference RMS gap, case key, provider request or FL operation.
+
+
+### 2026-12-03T18:37:13.850470+00:00 — HT03 reference/intent owner approval and condition scaffolds
+
+Owner approved latest archived reference and common direction-neutral intent,126BPM/full selection. Private approval record binds archive-manifest hash. Calculated private reference RMS gap only to apply the already specified small-offset sign rule; saved it and randomized case schedule under private metadata, not runtime input. Created private owner-export folders and neutral runtime/cases/HT03/case-001..004/inputs. Prepared unchanged condition by verified byte-copy of the approved original native export/project; not a new render. The other three conditions remain empty pending owner exports; measured offsets/disagreement check pending. No source audio/project modification, request preparation, provider, MIDI or agent write.
+
+
+### 2026-12-03T18:55:40.257315+00:00 — HT03 native variants checked; request preparation not ready
+
+Owner reports all three native Bass variants complete. Format/geometry/finite/dual-mono checks pass; intended offset signs confirmed, measured values and native-source hashes stored only in private preparation metadata. The smaller condition passes the predeclared measured direction-disagreement check. Preserved native FLPs/exports in planned private export folders, originals unchanged. All four current Masters exceed the existing -1dBFS initial guard, so no provider request/call prepared and altered neutral cases remain empty. Synth waveforms differ across renders despite near-identical RMS; cause not established, not proof of owner edits. Current data preserved; common-output-level re-preparation requires owner decision. No new guard, threshold, model call, MIDI or agent write.
+
+
+### 2026-12-03T19:03:57.267181+00:00 — Owner authorized common HT03 output-trim re-preparation
+
+Owner approved uniform-3dB Master output adjustment and new native reference/variant exports because all four old Masters fail the fixed-1dBFS guard. Created separate v002 export folders and private owner instructions. Original reference/cases, measured offsets and failed-guard evidence preserved. Each original project is to be opened independently and trimmed once; Bass/processing/arrangement unchanged. This is a declared input re-preparation before any model call, not a threshold/rule change. No FL control, project/audio edit, request preparation or provider call performed by assistant. Awaiting owner saves/exports.
+
+
+### 2026-12-03T19:17:21.814834+00:00 — HT03 supplied v002 exports organized; Master trim not observed
+
+Owner identified actual export location private/projects/HT03/baseline-v002 and authorized organization. Found all28 WAVs and four v002 saved projects. Copied hash-identically into intended reference/variant folders without deleting originals or altering audio/project contents. Geometry/finite/dual-mono checks pass. Master RMS changes from v001 are near zero, not the intended common-3dB; all four still exceed the unchanged-1dBFS guard. Detailed values/hashes remain private in ht03-v002-import-and-level-check.json. No neutral inputs replaced and no request/provider call. Official Image-Line manual distinguishes monitoring volume (not rendered) from Master Mixer fader; this is a possible control mismatch, not an established cause. Next check one project Master Mixer value before asking for another complete export batch.
+
+
+### 2026-12-04 — HT03 neutral v003 requests prepared for review
+
+Owner authorized offline preparation. Original randomization retained; 28 neutral copies staged in runtime/cases/HT03-v003. Four screened analyses and requests prepared in evaluation/ht03-challenge-v001; two packets contain screened candidates, retained unchanged. Four exact rebuilds and 24 scripted parser/gate checks pass. System text and source pins match trial003. Small offset is amount-only. Review manifest SHA-256: 797f1757ddd67ebe1e75a628d90317a0d9828818f314d80b74a0e3f24cb5537f. Private predictions SHA-256: fc0674b0be104edafd130fc3ee2a8247f3bd8d9576c8a9aa48647bb93c0cca5d. No calls, MIDI, audio modification or live operation. Independent alias inventory and inherited provenance wording remain review items before dispatch.
+
+
+### 2026-12-04 — HT03 schema/provenance follow-up review
+
+All four schemas independently checked for exact observation, action-track and candidate aliases and available variants. Corrected inherited E2 producer/protocol source labels in create-only evaluation/ht03-challenge-v002; earlier bundle remains hash-identical. Four rebuilds and 24 scripted checks pass. Reference predictions unchanged. Review hashes SHA-256: b7da5131abb7838036e6833c91d1a4f7d0a8d328cb1ca9c7a237baa05585396b. No provider/MIDI/live operation or production code change. Dispatcher and authorization still pending.
+
+
+### 2026-12-04 — HT03 dispatcher prepared offline
+
+Five-call dispatcher prepared in ht03-challenge-v002. Disposable scripted transport test passed five exact sends including repeat, request-evidence verification, malformed/reordered consent refusal and repeat-batch refusal. No real provider/MIDI use. Source/lock equality check and owner-declared repeat field then added; final offline rerun required below. Dispatcher SHA-256 47ae6a062a95a1754dd6f1892db6ab196912a3d35cd0c6a3be4bdf0728005484. Inherited failure branches and post-call tooling remain review items; no dispatch authorization.
+
+
+HT03 dispatcher follow-up: final offline rerun passes after correcting test-only subprocess routing for the added Git check. Five scripted sends and exact repeat verified; no real calls. dispatch-review.json updated with final test hash.
+
+
+### 2026-12-04 — HT03 dispatcher failure checks and post-call verifier
+
+Disposable tests pass: timeout, HTTP 529 and truncated HTTP-200 body stop after one send; complete invalid answer and max_tokens outcome count and allow remaining calls (five total). No retries. Scripted five-success batch passes exact request rebuild, decision reparse and gate recomputation through postcall.py. Test-only Git environment routing was corrected after an inherited configuration error. No live call, MIDI or private scoring. Failure verification preserves recorded failures and rebuilds requests; it does not independently reproduce transport failures. Unexpected crash may leave per-call audits without batch summary; no automatic resend. Updated review record dispatch-review-v2.json SHA-256 0bb898e8d6f19f348c6465769239a2b8f6a192c44927b971a5d53fb853baafd3. Request payloads unchanged; no dispatch authorization.
+
+
+### 2026-12-04 — Authorized HT03 five-call batch frozen before scoring
+
+Owner explicitly authorized five calls, no retries or live control. All five HTTP-200 calls completed and request evidence verified; all gates ReadyForAdmission. Responses-frozen SHA-256 5433beb246501e62d3b411afbc3cce5d97a6e85ed8f1271ea5efa73f95e43ae4. Postcall verification SHA-256 5304bda0593bbeda5e345e702e782742bb45f704dd1d237ef4fca087f0cd4cc5. Original postcall.py used Windows default text decoding and failed equality on Unicode text; corrected create-only postcall-v2.py uses UTF-8 and reproduces all five decisions and gates exactly. Frozen files unchanged. No private scoring key read during verification. No MIDI, writes or renders.
+
+
+HT03 scoring followed the recorded freeze: reference-consistent direction 1 of 4; H-step direction 2 of 4. Bass-down cut further, unchanged cut in both identical-request calls, small-offset zero-gain exploratory proposal. Sizes no longer uniformly 1.5 dB. No executed audio/quality claim. scoring.json SHA-256 35317d397a8877718c7b9fb71369ef1b71d04b5fdfc4bf0e4d233363acbde414. Full four-item reasoning ratings remain open.
+
+
+HT03 four-item reasoning review completed in reasoning-ratings.json; exact excerpts checked against recorded response summaries. Unblinded descriptive categories, not summed. Case-001 numerical contradiction and invented minimum; case-003 unsupported mix-peak guarantee; zero-gain proposal retained as formal type. All frozen dispatch records remain unchanged.
+
+
+### 2026-12-04 — Feedback driven gain experiment draft
+
+Owner requested a specification after the HT03 proposal-only results. Drafted docs/superpowers/plans/2026-12-04-feedback-driven-gain-experiment.md. Proposed opt-in: two attempts, three decisions, absolute total bounds +/-3 dB; no hidden-reference coaching or promise of recovering 3 dB. Existing exploratory acceptance ends after one retained trial, so budget increases alone are insufficient. Reuse history and measured feedback; default semantics unchanged. Audio route remains a review decision: offline rendering must establish an honest Master recipe; HT03 has no calibrated live scope. No implementation, provider call, render, MIDI or live operation. Earlier evidence remains unchanged.
+
+
+### 2026-12-04 — Project checkpoint against initial proposal and February deadline
+
+Owner requested a checkpoint and comparison with the initial project plan; assignment date interpreted as submission on 1 February 2027. Read original nine-slide PDF and proposed source-of-truth DOCX without modifying synced references, and compared repository scope/requirements/roadmap and report chapters. Wrote 2026-12-04-project-checkpoint-and-february-plan.md and companion evidence-hash JSON. Updated owning roadmap deadline/current status while retaining original January timetable. Engineering gain path exists, but credible baselines, matched-context evaluation, exploratory feedback experiment, independent held-out evidence and thesis completion remain. No scope/requirement reduction silently adopted. Source/device/lock unchanged; no suite rerun, commit, push, provider, MIDI or audio operation. Checkpoint JSON SHA-256 93bc1c09ed5f29b3c7675e5b8a6198eb859df1b6da99dada1807fe03b348c90f.
+
+
+### 2026-12-04 — Feedback route and implementation review
+
+Read-only HT03 stem/Master reconstruction checks saved to evaluation/feedback-route-review-v001/reconstruction-check.json. Nominal -1.5 dB trimmed sum is close but not sample-exact (27-153 PCM16-unit maximum residuals); no fitted correction or acceptance threshold used. Native-Master reuse with current plain-sum renderer is not justified. Drafted feedback implementation brief: fieldless explicit opt-in proposed, F1 core then F2 configuration; both routing and acceptance stops must change consistently. Existing float64 ingress and history/budgets can be reused. Proposed offline recipe needs a separately declared baseline/approval; HT02 native is an alternative. No production edits, calls, audio writes, MIDI, installation or commit.
+
+
+### 2026-12-04 — F1 exploratory feedback implementation
+
+Owner authorized starting F1. Implemented fieldless ExploratoryFeedbackCriteria, opt-in routing/retention, exact current-gain no-op stop and terminal rejection after existing recovery. Existing histories/budgets reused. New no-op and rejection terminal reasons added; codec discovers the distinct record tag automatically. A minimal driver exact-type refusal prevents schema 4 silently activating F1, leaving F2 activation pending. Initial missing-record collection failure followed by 13 failed/10 passing staged cases; DAW-specific no-op regression caught an offline-coordinate mistake, now fixed. Test fixture mistakes were corrected separately. Thirty-seven new cases; combined focused and architecture run 439 passed. Real synthetic two-step WAV renders and in-process durable close/reopen covered. Lint/format clean. One isolated full suite running with named failures retained under the Codex checkpoint output/feedback-f1 folder. No provider call, MIDI, study audio render, installation, dataset mutation, prompt/profile change or commit. Parallel thesis chapter edits belong to the writer and were left alone.
+
+
+### 2026-12-04 — F1 full suite completed and review evidence archived
+
+Same single suite, no restart after turn interruption: 8,547 passed, 4 skipped, no failures/errors, exit 0. Recorded 3,758.66 s; long-duration cause not established. Named output/XML and exact F1 source/test hashes preserved under study evaluation/feedback-f1-review-v001, review.json SHA-256 4d229cb9413550d55c13df3869ec501fdb0866e2b636d80aeff8846820f7dd2a. F1 remains uncommitted for review. No source changes after full run; documentation updates only. F2 and model-facing activation unstarted. No provider, live MIDI, installation, study-audio mutation or frozen HT03 response change. Parallel thesis edits preserved.
+
+
+### 2026-12-04 — F1 focused self-review
+
+Reviewed continuation, no-op charge/admission, stored type compatibility and restoration. No blocking finding. Disposable simulated DAW probe rejected the second candidate, restored the first retained state, performed two applies/one restore and no third action. Initial probe had a Windows short/resolved temp-path fixture mismatch, corrected without source edits. Source/test hashes match the full-suite review snapshot. Review is by the implementer, not independent. No live operations. Evidence: study evaluation/feedback-f1-review-v001/followup-review.json. F2 remains pending.
+
+
+### 2026-12-04 — F2 configuration and request wiring implemented
+
+Owner authorized F2. Added exact schema-5 feedback criteria selection and feedback-only packet 7; ordinary packet 6 and pinned request bytes preserved, prompt 7/response 4 unchanged. Existing owned runtime/reopen uses stored criteria without new bindings/settings. CLI/status labels technical-only feedback and preserves existing unverified-provider exit behavior. Initial 20-case run: 12 failed, 8 passed; 25 new cases after additions. Two staged no-attempt rejection regressions exposed F1 feedback-record construction when an uncharged no-op is still refused; corrected to NOT_EXECUTED with original refusal retained. Static/evidence checks unchanged. Corrected test expectations for status exit/JSON shape. Focused 700 passed before formatting-only edits. One isolated full suite running with start-time source/test hashes retained in Codex output/feedback-f2. No real provider, MIDI, audio preparation, calibration, installation or commit; thesis writer files untouched.
+
+
+### 2026-12-04 — F2 full suite complete and review evidence archived
+
+One isolated full suite: 8,572 passed, 4 skipped, no failures/errors, exit 0 in 618.61 s. All src/tests files match their suite-start hashes. Logs and pins retained under study evaluation/feedback-f2-review-v001; review.json SHA-256 1c00666d4ca31661308492339aff07ec60f8a742d789e0d53b4559be4ec4a2e8. Earlier focused run 700 passed; final test assertion/format cleanup preceded the full suite (not only formatting); the full run covers the final tree. Lint/format checks pass. No code change after the full run, provider call, MIDI, installation, study-audio preparation or commit. F1/F2 remain uncommitted alongside independent thesis-writing changes. Actual audio route/package and model evaluation remain pending.
+
+
+### 2026-12-05 — Independent feedback review corrections
+
+Claude reported no blocking defect. Applied D1 schema-label binding check, D2 admission/advertised-control no-op wording and D3 schema-5 guidance. Nine new regressions failed first; two controls passed. Strengthened measured-feedback, refusal and no-op tests. Focused 73 passed; broad targeted 712 passed including architecture in 86.18 s. The previous full suite 8,572/4 skipped predates these corrections; no new full-suite result is claimed. ADR-058 and the experiment specification append R1 final-verified-state reporting rules, refusal-counting caveats and the unresolved matched post-rejection-policy choice. Review and logs preserved create-only in evaluation/feedback-review-corrections-v001. No model call, MIDI, audio preparation, live operation or commit. Concurrent report chapter edits preserved.

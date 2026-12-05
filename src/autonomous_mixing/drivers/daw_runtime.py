@@ -59,14 +59,19 @@ from autonomous_mixing.core.records.objectives import ApprovedObjective
 from autonomous_mixing.core.records.observation import AnalysisScope, AnalysisSpec, RenderSpec
 from autonomous_mixing.core.records.project import ProjectState
 from autonomous_mixing.core.records.run import RunConfiguration
-from autonomous_mixing.core.records.verification import AcceptanceCriteria, ExploratoryCriteria, MetricSelector
+from autonomous_mixing.core.records.verification import (
+    AcceptanceCriteria,
+    ExploratoryCriteria,
+    ExploratoryFeedbackCriteria,
+    MetricSelector,
+)
 from autonomous_mixing.core.records.verification_assessment import ConditionMeasurement
 from autonomous_mixing.core.records.verification_evidence import MeasurementDefinition, SourceRequirement
 
 SCHEMA = 1
 # run file: 2 adds objective_approvals (ADR-046); 3 also adds diagnosis_mode (ADR-051); 4 declares an exploratory run
 # (ADR-052): exploratory criteria and diagnosis_mode, and no objective approvals
-RUN_SCHEMAS = (1, 2, 3, 4)
+RUN_SCHEMAS = (1, 2, 3, 4, 5)  # schema 5 explicitly selects bounded exploratory feedback
 SCREENED_MODE, HYPOTHESIS_MODE = "screened", "interaction_hypotheses"
 DIAGNOSIS_MODES = (SCREENED_MODE, HYPOTHESIS_MODE)  # ADR-051: closed; a run's recorded binding type is its mode
 TOOL_SCHEMAS = (1, 2)  # tool configuration: schema 2 adds the explicit daw_profile selection
@@ -515,12 +520,14 @@ class DawRunConfig:
 
 
 def load_run_config(path: Path, tool: DawToolConfig) -> DawRunConfig:
-    """Read, validate and decode a run file (schema 1 to 4) against the tool configuration ``tool``.
+    """Read, validate and decode a run file (schema 1 to 5) against the tool configuration ``tool``.
 
     Schemas 2 and 3 require the explicit ``objective_approvals`` list (ADR-046; it may be empty); schema 1 refuses that
     key. Schema 3 also requires ``diagnosis_mode`` (ADR-051); schemas 1 and 2 refuse it and stay screened. Schema 4
-    (ADR-052) requires ``diagnosis_mode`` and exploratory criteria, which every other schema refuses, and takes no
-    approvals: an exploratory run has no target to approve.
+    (ADR-052) requires ``diagnosis_mode`` and the exact single-trial ExploratoryCriteria type. Schemas 1 to 3 refuse
+    exploratory criteria. Schema 5 has the same envelope as schema 4 but requires the distinct
+    ExploratoryFeedbackCriteria type, allowing technically retained feedback rounds within the budgets. Both take no
+    objective approvals: an exploratory run has no target to approve.
 
     Raises ``ConfigError`` naming the key path; nothing is written and no device or provider is contacted.
     """
@@ -541,9 +548,17 @@ def load_run_config(path: Path, tool: DawToolConfig) -> DawRunConfig:
         raise ConfigError(f"objective_approvals: missing (required by schema {schema}; an empty list declares none)")
     if schema in (1, 2) and "diagnosis_mode" in raw_top:
         raise ConfigError(f"diagnosis_mode: not allowed in schema {schema}, which is always screened (use schema 3)")
-    if schema == 4 and "objective_approvals" in raw_top:
-        raise ConfigError("objective_approvals: not allowed in schema 4: an exploratory run has no target to approve")
-    keys = {1: (), 2: ("objective_approvals",), 3: ("objective_approvals", "diagnosis_mode"), 4: ("diagnosis_mode",)}
+    if schema in (4, 5) and "objective_approvals" in raw_top:
+        raise ConfigError(
+            f"objective_approvals: not allowed in schema {schema}: an exploratory run has no target to approve"
+        )
+    keys = {
+        1: (),
+        2: ("objective_approvals",),
+        3: ("objective_approvals", "diagnosis_mode"),
+        4: ("diagnosis_mode",),
+        5: ("diagnosis_mode",),
+    }
     data = _envelope(raw_top, "", (*_TOP, *keys[schema]))
     mode = data.get("diagnosis_mode", SCREENED_MODE)
     if not isinstance(mode, str) or mode not in DIAGNOSIS_MODES:
@@ -560,7 +575,14 @@ def load_run_config(path: Path, tool: DawToolConfig) -> DawRunConfig:
 
     raw = _envelope(data["run"], "run", _RUN)
     run = {name: _record(raw[name], f"run.{name}", kind) for name, kind in _RUN_RECORDS.items()}
-    if isinstance(run["criteria"], ExploratoryCriteria) is not (schema == 4):
+    if schema == 5:
+        if type(run["criteria"]) is not ExploratoryFeedbackCriteria:
+            raise ConfigError("run.criteria: schema 5 requires ExploratoryFeedbackCriteria")
+    elif isinstance(run["criteria"], ExploratoryFeedbackCriteria):
+        raise ConfigError("run.criteria: ExploratoryFeedbackCriteria requires schema 5")
+    elif isinstance(run["criteria"], ExploratoryCriteria) is not (schema == 4) or (
+        schema == 4 and type(run["criteria"]) is not ExploratoryCriteria
+    ):
         raise ConfigError("run.criteria: exploratory criteria belong to schema 4, and schema 4 takes no others")
     run["root_bindings"] = _records(raw["root_bindings"], "run.root_bindings", ArtifactRootBinding)
     run["stem_bindings"] = _records(raw["stem_bindings"], "run.stem_bindings", StemBinding)

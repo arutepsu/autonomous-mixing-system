@@ -432,7 +432,7 @@ def make_acceptance(expected=INITIAL, number=1):
 
 
 def test_reason_values_and_groups():
-    assert len(TerminationReason) == 40  # five for the DAW path (ADR-035), two exploratory (ADR-052)
+    assert len(TerminationReason) == 42  # F1 adds rejected candidate and unchanged gain stops
     assert all(r.value == r.name.lower() for r in TerminationReason)
     for reason in TerminationReason:
         for outcome in RunOutcome:
@@ -444,6 +444,7 @@ def test_reason_values_and_groups():
                 or reason.name
                 in {
                     "NO_CHANGE_PROPOSED",
+                    "EXPLORATORY_GAIN_UNCHANGED",
                     "INSUFFICIENT_EVIDENCE",
                     "MISSING_CONTEXT",
                     "CONFLICTING_CONSTRAINTS",
@@ -468,6 +469,7 @@ def test_reason_values_and_groups():
                     "INITIAL_CRITERIA_MET",
                     "CANDIDATE_CRITERIA_MET",
                     "NO_CHANGE_PROPOSED",
+                    "EXPLORATORY_GAIN_UNCHANGED",
                     "INSUFFICIENT_EVIDENCE",
                     "MISSING_CONTEXT",
                     "CONFLICTING_CONSTRAINTS",

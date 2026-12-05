@@ -72,6 +72,7 @@ from autonomous_mixing.core.records.rendering import CandidateIdentity, Executio
 from autonomous_mixing.core.records.results import PortFailure, PortFailureCode, Success
 from autonomous_mixing.core.records.run_trace import OperationKind
 from autonomous_mixing.core.records.termination import TerminationReason
+from autonomous_mixing.core.records.verification import ExploratoryFeedbackCriteria
 
 _ABSTENTION_REASONS = {
     "insufficient_evidence": TerminationReason.INSUFFICIENT_EVIDENCE,
@@ -330,6 +331,23 @@ def _blocked_reason(situation: Situation, route: EvidenceBlocked) -> tuple[str, 
     )
 
 
+def _unchanged_gain(situation: Situation, decision: Decision) -> bool:
+    if not isinstance(situation.criteria, ExploratoryFeedbackCriteria) or not isinstance(
+        decision.outcome, ACTION_PROPOSALS
+    ):
+        return False
+    operation = decision.outcome.action.operation
+    if situation.state.daw is not None:
+        return any(
+            g.track_id == operation.track_id and g.selected_gain_db == operation.value_db
+            for g in situation.state.daw.tracks
+        )
+    return any(
+        g.track_id == operation.track_id and g.gain_db == operation.value_db
+        for g in situation.state.processing.track_gains
+    )
+
+
 def evaluate_decision(
     progress: RuntimeProgress,
     call_id: DecisionCallId,
@@ -348,7 +366,11 @@ def evaluate_decision(
         objectives = objective_evidence(progress, state)
     attempt_id = None
     approvals = tuple(e.approval for e in objectives)
-    if isinstance(decision.outcome, ACTION_PROPOSALS) and _structurally_valid(situation, response, approvals):
+    if (
+        isinstance(decision.outcome, ACTION_PROPOSALS)
+        and _structurally_valid(situation, response, approvals)
+        and not _unchanged_gain(situation, decision)
+    ):
         assessment = check_budget(
             BudgetOperation.ATTEMPT,
             limits=progress.request.configuration.budget_limits,
@@ -537,7 +559,7 @@ def act(
     call_id: DecisionCallId,
     situation: Situation,
     decision: Decision,
-    attempt_id: AttemptId,
+    attempt_id: AttemptId | None,
     capabilities: ActionCapabilityView,
     *,
     identities: IdentitySource,
@@ -591,6 +613,33 @@ def act(
     available = {gain.track_id: gain.bounds for gain in capabilities.gain_actions}
     operation = action.operation
     bounds = available.get(operation.track_id)
+    if bounds is not None and _unchanged_gain(situation, decision):
+        feedback = _rejection(
+            action,
+            attempt_id,
+            FeedbackStage.ADMISSION,
+            "gain_unchanged",
+            "the proposed absolute gain equals the current gain; nothing was executed",
+            not_executed=True,
+        )
+        progress, stop = add_feedback(
+            progress,
+            call_id,
+            state,
+            feedback,
+            decision_id=did,
+            identities=identities,
+            journal=journal,
+            on_progress=on_progress,
+        )
+        return (
+            progress,
+            stop
+            or (
+                TerminationReason.EXPLORATORY_GAIN_UNCHANGED,
+                "unchanged gain proposal retained as a proposal; no render or write",
+            ),
+        )
     if bounds is None or not bounds.minimum_db <= operation.value_db <= bounds.maximum_db:
         code = AdmissionRejectionCode.NO_GAIN_PERMISSION if bounds is None else AdmissionRejectionCode.OUT_OF_BOUNDS
         explanation = (

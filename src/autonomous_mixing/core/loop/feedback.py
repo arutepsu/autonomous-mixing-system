@@ -79,7 +79,13 @@ def _rejection(
     *,
     not_executed: bool = False,
 ) -> ActionFeedback:
-    disposition = ActionFeedbackDisposition.NOT_EXECUTED if not_executed else ActionFeedbackDisposition.REJECTED
+    # A no-op charges no attempt. If evidence/admission still refuses it, preserve that refusal
+    # as a non-executed outcome rather than inventing an AttemptId or violating the feedback record.
+    disposition = (
+        ActionFeedbackDisposition.NOT_EXECUTED
+        if not_executed or attempt_id is None
+        else ActionFeedbackDisposition.REJECTED
+    )
     return ActionFeedback(action, attempt_id, None, disposition, stage, None, None, None, code, explanation, ())
 
 

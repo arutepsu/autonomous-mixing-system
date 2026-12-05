@@ -158,6 +158,15 @@ class ExploratoryCriteria(AcceptanceCriteria):
             raise ValueError("duplicate condition ID in exploratory criteria")
 
 
+@dataclass(frozen=True)
+class ExploratoryFeedbackCriteria(ExploratoryCriteria):
+    """Explicit opt-in to technically retained feedback rounds, bounded by the existing run budgets.
+
+    No fields are added to existing criteria. The distinct stored tag preserves the mode across restart;
+    technical retention never establishes musical improvement or a reference-level target.
+    """
+
+
 class AssessmentMode(Enum):
     INITIAL = "initial"
     ATTEMPT = "attempt"

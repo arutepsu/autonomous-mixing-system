@@ -11,6 +11,7 @@ from autonomous_mixing.core.records.invariants import require_instance
 from autonomous_mixing.core.records.verification import (
     AcceptanceCriteria,
     AssessmentMode,
+    ExploratoryFeedbackCriteria,
     TargetStatus,
     Verdict,
     VerificationResult,
@@ -47,6 +48,8 @@ def route_verification(result: VerificationResult, criteria: AcceptanceCriteria)
             return VerificationRoute.FINISH_INITIAL_INCONCLUSIVE
         case AssessmentMode.ATTEMPT, Verdict.ACCEPTED:
             match result.target_status:
+                case TargetStatus.NOT_CONFIGURED if isinstance(criteria, ExploratoryFeedbackCriteria):
+                    return VerificationRoute.COMMIT_THEN_ITERATE
                 case TargetStatus.SATISFIED | TargetStatus.NOT_CONFIGURED:
                     return VerificationRoute.COMMIT_THEN_FINISH
                 case TargetStatus.UNMET:

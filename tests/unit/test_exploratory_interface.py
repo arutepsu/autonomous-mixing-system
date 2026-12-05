@@ -450,7 +450,7 @@ INVALID = {
     "schema 4 with approvals": (None, lambda d: {**d, "objective_approvals": []}, "objective_approvals: not allowed in schema 4"),
     "schema 4 without a mode": (None, lambda d: without(d, "diagnosis_mode"), "diagnosis_mode"),
     "schema 4 with a flag": (None, lambda d: {**d, "exploratory": True}, "exploratory"),
-    "schema 5": (None, lambda d: {**d, "schema": 5}, "schema"),
+    "schema 5 with single-trial criteria": (None, lambda d: {**d, "schema": 5}, "run.criteria"),
 }  # fmt: skip
 
 

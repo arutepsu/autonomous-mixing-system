@@ -296,6 +296,8 @@ def _status_lines(shown: dict, tool_path: str) -> list[str]:
         lines.append(f"  prompt {provider['prompt']}; response schema {provider['response_schema']}; diagnosis method "
                      f"{provider['diagnosis_method']}; prepared plan sha256 {provider['prepared_plan_sha256']}"
                      f"{digests}")  # fmt: skip
+    if shown.get("exploratory_feedback") is not None:
+        lines.append("  bounded exploratory feedback: technical retention only; no claim that the mix improved")
     if shown.get("authoritative") is not None:
         authority = shown["authoritative"]
         lines.append(f"  authoritative: {authority['revision']} (sequence {authority['sequence']})")

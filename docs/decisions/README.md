@@ -65,6 +65,10 @@ One file per decision, named `NNNN-short-title.md`. Accepted ADRs are not edited
 | [055](0055-ht02-two-way-calibrated-profile.md) | HT02 two-way calibrated DAW profile | 2026-12-02 | Proposed; extends ADR-044 to three profiles, one two-way |
 | [056](0056-ht02-v2-calibrated-profile.md) | HT02 v002 two-way calibrated DAW profile | 2026-12-03 | Proposed; a fourth literal profile and conversion for the wider HT02 v002 scope |
 
+| [057](0057-exploratory-feedback-rounds.md) | Optional exploratory feedback rounds | 2026-12-04 | Proposed; F1 core opt-in, activation deferred to F2 |
+
+| [058](0058-feedback-run-configuration-and-packet.md) | Feedback run configuration and decision packet | 2026-12-04 | Proposed; schema 5 and feedback-only packet 7, ordinary packet 6 preserved |
+
 ## Template
 
 ```markdown

@@ -26,7 +26,7 @@ from autonomous_mixing.core.records.feedback import ActionFeedback, ActionFeedba
 from autonomous_mixing.core.records.identifiers import AcceptanceId
 from autonomous_mixing.core.records.run import AttemptDisposition, CorrectionAttempt
 from autonomous_mixing.core.records.termination import TerminationReason
-from autonomous_mixing.core.records.verification import TargetStatus
+from autonomous_mixing.core.records.verification import ExploratoryFeedbackCriteria, TargetStatus
 from autonomous_mixing.core.records.verification_routing import VerificationRoute
 
 
@@ -254,7 +254,10 @@ def finish_acceptance(
         )
     if stop:
         return (progress, stop)
-    if ctx.verification.target_status is TargetStatus.NOT_CONFIGURED:  # ADR-052: one retained trial ends the run
+    if ctx.verification.target_status is TargetStatus.NOT_CONFIGURED and not isinstance(
+        progress.request.configuration.criteria, ExploratoryFeedbackCriteria
+    ):
+        # Ordinary exploratory runs still end after one retained trial (ADR-052).
         return (
             progress,
             (

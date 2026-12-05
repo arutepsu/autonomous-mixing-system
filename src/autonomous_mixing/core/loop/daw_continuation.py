@@ -100,7 +100,7 @@ from autonomous_mixing.core.records.integrity import ArtifactRootBinding, Integr
 from autonomous_mixing.core.records.results import PortFailure, Success
 from autonomous_mixing.core.records.run_trace import OperationKind, TerminalSnapshot
 from autonomous_mixing.core.records.termination import TerminationReason
-from autonomous_mixing.core.records.verification import AssessmentMode
+from autonomous_mixing.core.records.verification import AssessmentMode, ExploratoryFeedbackCriteria
 from autonomous_mixing.core.records.verification_assessment import VerificationAssessment
 from autonomous_mixing.core.records.verification_routing import VerificationRoute
 from autonomous_mixing.core.verification.assessment import assess_verification
@@ -255,9 +255,12 @@ def _assess_candidate(progress, ctx, suspended, verified: DawImportVerified, *, 
             return accept_daw(progress, actx, route, verified, apply, integrity_inspector=integrity_inspector,
                               recover=recover, **env)  # fmt: skip
         case VerificationRoute.RESTORE_THEN_CONSIDER_ITERATION:
-            return _unaccepted(progress, actx, receipt, candidate, verification, (TerminationReason.RESTORATION_FAILED,
+            return _unaccepted(progress, actx, receipt, candidate, verification, ((TerminationReason.EXPLORATORY_CANDIDATE_REJECTED
+                               if isinstance(progress.request.configuration.criteria, ExploratoryFeedbackCriteria)
+                               else TerminationReason.RESTORATION_FAILED),
                                "the candidate was rejected by verification"), FeedbackStage.VERIFICATION,
-                               iterate=True, **rec)  # fmt: skip
+                               iterate=not isinstance(progress.request.configuration.criteria,
+                                                      ExploratoryFeedbackCriteria), **rec)  # fmt: skip
         case VerificationRoute.RECONCILE_THEN_FINISH_INCONCLUSIVE:
             return _unaccepted(progress, actx, receipt, candidate, verification, (
                 TerminationReason.VERIFICATION_INCONCLUSIVE, "the candidate verification is inconclusive"),

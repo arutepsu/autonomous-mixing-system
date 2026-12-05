@@ -1,7 +1,7 @@
 """Explicit provider input projection: ``Situation`` -> ``DecisionPacket`` (R3 Task 2; plan section 4).
 
 An allowlist projection, never ``asdict`` or the record codec: every outbound field is written here. The packet
-(schema ``autonomous_mixing.decision_packet@4``; ADR-045, ADR-046 and ADR-048, Proposed) carries:
+(schema ``autonomous_mixing.decision_packet@6``; explicit feedback runs use @7; ADR-045, ADR-046 and ADR-048, Proposed) carries:
 
 - producer context: per-track declared role (or null: unknown), protection, preferences as verbatim **data** with
   their assertion provenance; current absolute application gain per track and which coordinate it is;
@@ -85,9 +85,16 @@ from autonomous_mixing.core.records.invariants import require_instance
 from autonomous_mixing.core.records.masking_diagnosis import EXPERIMENTAL_HYPOTHESIS_METHOD_NAME
 from autonomous_mixing.core.records.objectives import ObjectiveEvidence
 from autonomous_mixing.core.records.observation import AnalysisScope, MeasuredScalar, Observation
-from autonomous_mixing.core.records.verification import AbsoluteGuard, CheckStatus, DeltaGuard, ExploratoryCriteria
+from autonomous_mixing.core.records.verification import (
+    AbsoluteGuard,
+    CheckStatus,
+    DeltaGuard,
+    ExploratoryCriteria,
+    ExploratoryFeedbackCriteria,
+)
 
 PACKET_SCHEMA = VersionRef("autonomous_mixing.decision_packet", "6")
+_FEEDBACK_PACKET_SCHEMA = VersionRef("autonomous_mixing.decision_packet", "7")
 PROPOSAL_BASIS = "supplied_problem_candidate"  # ADR-045 policy A
 OBJECTIVE_BASIS = "approved_objective"  # ADR-046, only for a run with producer approvals
 EXPLORATORY_BASIS = "explicit_exploratory_run"  # ADR-052, only for a run with exploratory criteria
@@ -663,8 +670,9 @@ def project_decision_input(
     alias = _Aliases(bindings)
     capabilities = situation.capabilities
     objective_documents = _approved_objectives(situation, objectives, alias)
+    schema = _FEEDBACK_PACKET_SCHEMA if isinstance(situation.criteria, ExploratoryFeedbackCriteria) else PACKET_SCHEMA
     document = {
-        "schema": [PACKET_SCHEMA.name, PACKET_SCHEMA.version],
+        "schema": [schema.name, schema.version],
         "alias_strategy": [ALIAS_STRATEGY.name, ALIAS_STRATEGY.version],
         "decision_call": situation.usage.decision_calls,
         "semantics": SEMANTICS,
@@ -705,6 +713,16 @@ def project_decision_input(
         "budget": _budget(situation),
         "history": _history(situation, alias),
     }
+    if isinstance(situation.criteria, ExploratoryFeedbackCriteria):
+        document["exploratory_feedback"] = {
+            "mode": "bounded_feedback",
+            "retention": "technical_only",
+            "gain_coordinate": "absolute application gain, not added to current gain; the advertised bounds apply on every round",
+            "after_retention": "new current measurements and recorded history inform another decision if its budget remains; technical retention is not musical improvement",
+            "unchanged_gain": "an exact proposal of the current application gain that passes admission and names an advertised control is recorded as no movement and ends the run; no_change and abstain are normal stop choices",
+            "failed_candidate": "a rejected or uncertain candidate follows existing recovery and then stops; the last accepted state remains authoritative and restoration is claimed only when verified",
+            "exhausted_execution_budget": "a decision may still review current evidence when its call budget remains, but no further change is executed after execution budgets are exhausted",
+        }
     payload = canonical_json(document)
     state, context = situation.state, situation.context
     binding = DecisionPacketBinding(call_key_of(situation), state.project_id, state.revision, context.context_id,
@@ -727,4 +745,5 @@ def build_decision_packet(
             f"the decision packet is {size} bytes, above the {limits.max_payload_bytes}-byte bound; nothing is "
             "truncated or summarized"
         )
-    return DecisionPacket(PACKET_SCHEMA, ALIAS_STRATEGY, payload, sha256_text(payload), binding)
+    schema = _FEEDBACK_PACKET_SCHEMA if isinstance(situation.criteria, ExploratoryFeedbackCriteria) else PACKET_SCHEMA
+    return DecisionPacket(schema, ALIAS_STRATEGY, payload, sha256_text(payload), binding)

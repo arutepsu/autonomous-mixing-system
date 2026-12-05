@@ -618,6 +618,7 @@ INVENTORY = {
         "DeltaGuard",
         "AcceptanceCriteria",
         "ExploratoryCriteria",
+        "ExploratoryFeedbackCriteria",
         "AssessmentMode",
         "CheckStatus",
         "Verdict",

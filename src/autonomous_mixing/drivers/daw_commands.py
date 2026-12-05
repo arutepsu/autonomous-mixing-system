@@ -53,7 +53,7 @@ from autonomous_mixing.core.records.run_report import RunReport, RunSuspended
 from autonomous_mixing.core.records.run_restart import DawRestartFacts, OperatorRecoveryView
 from autonomous_mixing.core.records.run_trace import DispatchIntent, TraceAppended
 from autonomous_mixing.core.records.termination import TerminationReason
-from autonomous_mixing.core.records.verification import ExploratoryCriteria
+from autonomous_mixing.core.records.verification import ExploratoryCriteria, ExploratoryFeedbackCriteria
 from autonomous_mixing.drivers.daw_runtime import (
     HYPOTHESIS_MODE,
     SCREENED_MODE,
@@ -254,6 +254,8 @@ def _status_of(config: DawToolConfig, run_id: str) -> dict:
         controls = daw_control_tracks(awaiting.request.routing)
         if controls:
             shown["awaiting_export"]["control_tracks"] = [track.value for track in controls]
+    if request is not None and isinstance(request.configuration.criteria, ExploratoryFeedbackCriteria):
+        shown["exploratory_feedback"] = {"mode": "bounded_feedback", "retention": "technical_only"}
     if request is not None and request.provider_binding is not None:
         shown["classification"] = "provider_evidence_unavailable"  # never resumable or healthy on status's word
         shown["explanation"] = PROVIDER_UNVERIFIED
@@ -772,6 +774,8 @@ def _labels(result) -> list[str]:
     hypotheses = isinstance(result.request.provider_binding, HypothesisProviderRunBinding)
     exploratory = isinstance(result.request.configuration.criteria, ExploratoryCriteria)
     lines = [_WEIGHED_HYPOTHESIS_LABEL if exploratory else _HYPOTHESIS_LABEL] if hypotheses else []
+    if isinstance(result.request.configuration.criteria, ExploratoryFeedbackCriteria):
+        lines.append("bounded exploratory feedback: technical retention only; no claim that the mix improved")
     if _objective_driven(result):
         lines.append(_OBJECTIVE_LABEL)
     if any(isinstance(e.payload, ReadyForAdmission) and isinstance(e.payload.decision.outcome, ProposeExploratoryAction)
