@@ -7,6 +7,7 @@ problem, a justified proposal, execution permission or proof that rendering is s
 
 from dataclasses import dataclass
 
+from autonomous_mixing.core.records.equalization import AvailableTrackEq, BellEqBounds
 from autonomous_mixing.core.records.identifiers import ContextId, ProjectId, Revision, TrackId, VersionRef
 from autonomous_mixing.core.records.invariants import require_finite, require_instance, require_text, require_tuple_of
 from autonomous_mixing.core.records.observation import AnalysisScope
@@ -40,11 +41,15 @@ class RendererCapabilities:
 
     reference: VersionRef
     gain_bounds: GainBounds | None
+    # Bounded-EQ plan E2b (ADR-061 allowlist): None declares no bell-EQ support.
+    bell_eq: BellEqBounds | None = None
 
     def __post_init__(self) -> None:
         require_instance(self.reference, VersionRef, "RendererCapabilities.reference")
         if self.gain_bounds is not None:
             require_instance(self.gain_bounds, GainBounds, "RendererCapabilities.gain_bounds")
+        if self.bell_eq is not None:
+            require_instance(self.bell_eq, BellEqBounds, "RendererCapabilities.bell_eq")
 
 
 @dataclass(frozen=True)
@@ -77,6 +82,8 @@ class ActionCapabilityView:
     renderer_reference: VersionRef
     scope: AnalysisScope
     gain_actions: tuple[AvailableTrackGain, ...]
+    # Bounded-EQ plan E2b (ADR-061 allowlist): advertised bell-EQ targets; nothing derives them before E2c.
+    eq_actions: tuple[AvailableTrackEq, ...] = ()
 
     def __post_init__(self) -> None:
         require_instance(self.project_id, ProjectId, "ActionCapabilityView.project_id")
@@ -95,3 +102,12 @@ class ActionCapabilityView:
         outside = [str(t) for t in tracks if t not in self.scope.track_ids]
         if outside:
             raise ValueError(f"ActionCapabilityView.gain_actions names tracks outside its scope: {', '.join(outside)}")
+        require_tuple_of(
+            self.eq_actions, AvailableTrackEq, "ActionCapabilityView.eq_actions", nonempty=False, distinct=False
+        )
+        eq_tracks = [action.track_id for action in self.eq_actions]
+        if len(set(eq_tracks)) != len(eq_tracks):
+            raise ValueError("ActionCapabilityView.eq_actions must have at most one entry per track")
+        eq_outside = [str(t) for t in eq_tracks if t not in self.scope.track_ids]
+        if eq_outside:
+            raise ValueError(f"ActionCapabilityView.eq_actions names tracks outside its scope: {', '.join(eq_outside)}")

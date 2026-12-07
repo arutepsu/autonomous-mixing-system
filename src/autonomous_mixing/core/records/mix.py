@@ -55,9 +55,21 @@ class SampleEncoding(Enum):
     FLOAT64 = "float64"  # 64-bit floating-point samples; no integer PCM conversion or dither
 
 
+class EqRule(Enum):
+    """How a track's single bell slot is rendered (bounded-EQ plan §2.4-§2.5)."""
+
+    # W3C Audio EQ Cookbook peakingEQ, one causal SOS section per channel, zero initial state at clip start,
+    # output truncated to the input length (tail discarded), applied to the fixed input before absolute gain.
+    RBJ_PEAKING_SOS_ZERO_STATE_TRUNCATED_BEFORE_GAIN = "rbj_peaking_sos_zero_state_truncated_before_gain"
+
+
 @dataclass(frozen=True)
 class ProcessingSpec:
-    """Complete, explicitly versioned processing configuration. Every field is required; no defaults."""
+    """Complete, explicitly versioned processing configuration.
+
+    The original seven fields are required, with no defaults. ``eq_rule`` (bounded-EQ plan E2b, ADR-061 allowlist) is
+    a trailing optional field: ``None`` declares no EQ rendering rule, and a spec without one can never render EQ.
+    """
 
     reference: VersionRef
     precision: NumericalPrecision
@@ -66,6 +78,7 @@ class ProcessingSpec:
     level_policy: LevelPolicy
     output_container: OutputContainer
     sample_encoding: SampleEncoding
+    eq_rule: EqRule | None = None
 
     def __post_init__(self) -> None:
         require_instance(self.reference, VersionRef, "ProcessingSpec.reference")
@@ -75,3 +88,5 @@ class ProcessingSpec:
         require_instance(self.level_policy, LevelPolicy, "ProcessingSpec.level_policy")
         require_instance(self.output_container, OutputContainer, "ProcessingSpec.output_container")
         require_instance(self.sample_encoding, SampleEncoding, "ProcessingSpec.sample_encoding")
+        if self.eq_rule is not None:
+            require_instance(self.eq_rule, EqRule, "ProcessingSpec.eq_rule")

@@ -92,6 +92,9 @@ def derive_candidate_project_state(
     require_utc(captured_at, "captured_at")
     if isinstance(previous, ProjectState) and previous.daw is not None:
         raise ValueError("a DAW-controlled state is derived by core.loop.daw_transitions, never by the offline path")
+    # STAGING BOUNDARY (bounded-EQ plan E2b; E2c replaces it with EQ-preserving derivation): refuse, never drop EQ.
+    if isinstance(previous, ProjectState) and previous.equalization is not None:
+        raise ValueError("the previous state carries EQ, which gain-only candidate derivation cannot preserve")
     validate_gain_execution(previous, receipt, action)
     if receipt.candidate_revision in previous.known_revisions:
         raise ValueError(f"candidate revision {receipt.candidate_revision} reuses a locally known revision")

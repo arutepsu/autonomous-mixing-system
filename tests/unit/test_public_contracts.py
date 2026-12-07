@@ -22,6 +22,7 @@ from autonomous_mixing.core.records.admission import (
     PreflightResult,
     RejectedAction,
 )
+from autonomous_mixing.core.records.equalization import BellEqSetting, TrackEqPermission
 from autonomous_mixing.core.records.rendering import RenderedCandidate, RenderFailure, RenderOutcome
 from autonomous_mixing.core.records.results import PortFailure, PortFailureCode, PortResult, Success
 
@@ -199,12 +200,17 @@ def test_admission_signatures_match_the_baseline():
 
     expected = {
         TrackGainPermission: _fields(("track_id", TrackId), ("minimum_db", float), ("maximum_db", float), returns=None),
+        # Deliberate extension, bounded-EQ plan E2b (2026-12-07, ADR-061 allowlist): empty denies every EQ action.
         ActionAdmissionPolicy: _fields(
             ("reference", VersionRef),
             ("project_id", ProjectId),
             ("gain_permissions", tuple[TrackGainPermission, ...]),
             returns=None,
-        ),
+        )[:-1]
+        + [
+            ("eq_permissions", Parameter.POSITIONAL_OR_KEYWORD, (), tuple[TrackEqPermission, ...]),
+            ("return", None),
+        ],  # fmt: skip
         ActionAdmissionRequest: _fields(
             ("decision_request", Situation),
             ("decision", Decision),
@@ -303,7 +309,12 @@ def test_execution_signatures_match_the_baseline():
             ("processing_spec", ProcessingSpec),
             ("workspace", ExecutionWorkspace),
             returns=None,
-        ),
+        )[:-1]
+        # Deliberate extension, bounded-EQ plan E2b (2026-12-07, ADR-061 allowlist): None renders no EQ.
+        + [
+            ("target_eq", Parameter.POSITIONAL_OR_KEYWORD, None, BellEqSetting | None),
+            ("return", None),
+        ],  # fmt: skip
         RenderEvidence: _fields(
             ("artifact_id", ArtifactId),
             ("verified_input_ids", tuple[ArtifactId, ...]),
@@ -345,6 +356,7 @@ def test_execution_signatures_match_the_baseline():
         "INCOMPATIBLE_AUDIO",
         "UNSUPPORTED_DEPENDENCY",
         "DAW_CONTROLLED_STATE",  # ADR-035
+        "UNSUPPORTED_EQ_STATE",  # bounded-EQ E2b staging boundary
     ]
 
 

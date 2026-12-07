@@ -106,7 +106,8 @@ ALLOWED_RECORD_IMPORTS = {
     "identifiers": {"invariants"},
     "invariants": set(),
     "artifacts": {"identifiers", "invariants"},
-    "project": {"identifiers", "invariants", "artifacts", "daw_binding"},
+    "project": {"identifiers", "invariants", "artifacts", "daw_binding", "equalization"},
+    "equalization": {"identifiers", "invariants"},  # bounded-EQ plan E2b
     "mix": {"identifiers", "invariants"},
     "context": {"identifiers", "invariants", "project"},
     "observation": {"identifiers", "invariants", "artifacts", "project"},
@@ -141,7 +142,7 @@ ALLOWED_RECORD_IMPORTS = {
         "project",
         "verification_evidence",
     },
-    "capabilities": {"identifiers", "invariants", "observation"},
+    "capabilities": {"identifiers", "invariants", "observation", "equalization"},
     "feedback": {
         "identifiers",
         "invariants",
@@ -183,8 +184,17 @@ ALLOWED_RECORD_IMPORTS = {
         "analysis",
         "verification_evidence",
     },
-    "rendering": {"identifiers", "invariants", "actions", "artifacts", "mix", "observation", "project"},
-    "admission": {"identifiers", "invariants", "actions", "decision", "mix", "observation", "rendering"},
+    "rendering": {"identifiers", "invariants", "actions", "artifacts", "equalization", "mix", "observation", "project"},
+    "admission": {
+        "identifiers",
+        "invariants",
+        "actions",
+        "decision",
+        "equalization",
+        "mix",
+        "observation",
+        "rendering",
+    },
     "decision_gate": {"decision", "identifiers", "invariants"},  # decision-gate plan, 2026-11-06
     "run": {
         "termination",
@@ -439,6 +449,16 @@ INVENTORY = {
         "OutputContainer",
         "SampleEncoding",
         "ProcessingSpec",
+        "EqRule",  # bounded-EQ plan E2b
+    ),
+    "equalization": (  # bounded-EQ plan E2b
+        "SetTrackBellEq",
+        "BellEqSetting",
+        "TrackEqState",
+        "ProjectEqState",
+        "BellEqBounds",
+        "TrackEqPermission",
+        "AvailableTrackEq",
     ),
     "context": ("AssertionSource", "TrackRole", "ContextPreference", "MusicalContext"),
     "observation": (

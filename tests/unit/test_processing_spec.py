@@ -52,7 +52,10 @@ def test_enums_have_exactly_the_initial_members(enum, names):
 
 def test_valid_complete_specification():
     spec = _spec()
-    assert {f.name for f in dataclasses.fields(ProcessingSpec)} == set(FIELDS)
+    # Bounded-EQ plan E2b appends one ADR-061 allowlisted trailing field; the original fields stay required.
+    declared = {f.name: f for f in dataclasses.fields(ProcessingSpec)}
+    assert set(declared) == set(FIELDS) | {"eq_rule"}
+    assert declared["eq_rule"].default is None and spec.eq_rule is None
     assert all(getattr(spec, name) == value for name, value in FIELDS.items())
 
 

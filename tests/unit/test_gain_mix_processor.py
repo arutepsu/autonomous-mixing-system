@@ -463,3 +463,33 @@ def test_unexpected_exceptions_propagate_unchanged(tmp_path, monkeypatch):
         setup.processor().process(setup.plan)
     assert caught.value is error
     assert list(setup.directory.iterdir()) == []
+
+
+# --- bounded-EQ staging boundary (E2b): the gain-only processor refuses EQ before any file access ------------
+from autonomous_mixing.core.records.equalization import BellEqSetting, ProjectEqState, TrackEqState  # noqa: E402
+
+EQ_SETTING = BellEqSetting(1000.0, -3.0, 1.0)
+
+
+def test_plan_carrying_target_eq_is_refused_without_output(tmp_path):
+    setup = _build(tmp_path)
+    plan = dataclasses.replace(setup.plan, target_eq=EQ_SETTING)
+    _assert_rejected_without_output(setup, setup.processor(), plan, "EQ")
+    assert setup.state.equalization is None
+
+
+@pytest.mark.parametrize("track", ["t2", "t1"])
+def test_bound_workspace_state_carrying_eq_is_refused_without_output(tmp_path, track):
+    setup = _build(tmp_path)
+    eq = ProjectEqState(setup.state.project_id, setup.state.revision, (TrackEqState(TrackId(track), EQ_SETTING),))
+    state = dataclasses.replace(setup.state, equalization=eq)  # constructible: only processing refuses it
+    request = dataclasses.replace(setup.workspace.request, state=state)
+    processor = GainMixProcessor(dataclasses.replace(setup.workspace, request=request), LIMITS)
+    _assert_rejected_without_output(setup, processor, setup.plan, "EQ")
+
+
+def test_a_gain_only_plan_still_renders_after_the_eq_boundary(tmp_path):
+    setup = _build(tmp_path)
+    outcome = setup.processor().process(setup.plan)
+    assert isinstance(outcome, RenderedCandidate)
+    assert sorted(p.name for p in setup.directory.iterdir()) == ["mix.wav", "target.wav"]

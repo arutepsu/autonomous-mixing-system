@@ -63,8 +63,12 @@ def test_existing_gain_only_records_encode_byte_for_byte_unchanged(name):
     assert back == GAIN_ONLY_RECORDS[name] and dumps(encode(back)) == text
 
 
-def test_production_allowlist_is_empty_until_eq_records_exist():
-    assert record_codec.OMITTABLE_DEFAULT_FIELDS == frozenset()
+def test_production_allowlist_holds_only_reviewed_eq_entries():
+    # E2a shipped an empty allowlist; E2b's exact six entries are pinned in test_equalization_records.py.
+    assert all(
+        field in {"equalization", "eq_permissions", "bell_eq", "eq_actions", "eq_rule", "target_eq"}
+        for _, field in record_codec.OMITTABLE_DEFAULT_FIELDS
+    )
 
 
 # --- test-local records ---------------------------------------------------------------------------------------

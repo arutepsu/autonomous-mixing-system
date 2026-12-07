@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from autonomous_mixing.core.records.actions import ExecutionIssue, ExecutionStatus
 from autonomous_mixing.core.records.artifacts import ArtifactKind, AudioArtifact
+from autonomous_mixing.core.records.equalization import BellEqSetting
 from autonomous_mixing.core.records.identifiers import ArtifactId, ExecutionId, ProjectId, Revision, TrackId, VersionRef
 from autonomous_mixing.core.records.invariants import require_finite, require_instance, require_text, require_tuple_of
 from autonomous_mixing.core.records.mix import MixRecipe, ProcessingSpec
@@ -73,6 +74,9 @@ class RenderPlan:
     render_spec: RenderSpec
     processing_spec: ProcessingSpec
     workspace: ExecutionWorkspace
+    # Bounded-EQ plan E2b (ADR-061 allowlist): the target's full bell setting for the render, None for no EQ. No
+    # processor reads it before E2c; an omitted default keeps every gain-only plan's stored form unchanged.
+    target_eq: BellEqSetting | None = None
 
     def __post_init__(self) -> None:
         require_instance(self.execution_id, ExecutionId, "RenderPlan.execution_id")
@@ -89,6 +93,8 @@ class RenderPlan:
         require_instance(self.render_spec, RenderSpec, "RenderPlan.render_spec")
         require_instance(self.processing_spec, ProcessingSpec, "RenderPlan.processing_spec")
         require_instance(self.workspace, ExecutionWorkspace, "RenderPlan.workspace")
+        if self.target_eq is not None:
+            require_instance(self.target_eq, BellEqSetting, "RenderPlan.target_eq")
 
         if self.workspace.execution_id != self.execution_id:
             raise ValueError("RenderPlan workspace belongs to another execution")

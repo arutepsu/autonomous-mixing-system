@@ -131,6 +131,7 @@ class GainMixProcessor:
         snapshot = request.state.snapshot
         if (snapshot.project_id, snapshot.revision) != (plan.project_id, plan.before_revision):
             raise ValueError("bound workspace state is not the plan's project and before revision")
+        _require_no_eq(plan, request.state.equalization is not None)
         _require_compatible(plan)
         _require_distinct_output_locations(plan, request.workspace.directory_token)
 
@@ -179,6 +180,18 @@ class GainMixProcessor:
             kept = [path for path in (retained, exc.created_file) if path is not None]
             note = f"; retained files: {', '.join(kept)}" if kept else "; no file created"
             raise _Failed(f"{OUTPUT_FAILED}:{exc.code.value}", f"{filename}: {exc}{note}") from None
+
+
+def _require_no_eq(plan: RenderPlan, state_has_eq: bool) -> None:
+    """STAGING BOUNDARY (bounded-EQ plan E2b; E2c replaces it with EQ rendering): this processor renders gain only.
+
+    Preflight already refuses EQ-bearing states, so either case is a wiring error. Rendering would otherwise return
+    gain-only audio for a plan that asks for EQ, or drop the bound state's EQ from the candidate.
+    """
+    if plan.target_eq is not None:
+        raise ValueError("plan carries target_eq, but this processor renders gain only (EQ is unsupported before E2c)")
+    if state_has_eq:
+        raise ValueError("bound workspace state carries EQ, which this gain-only processor cannot preserve")
 
 
 def _require_compatible(plan: RenderPlan) -> None:

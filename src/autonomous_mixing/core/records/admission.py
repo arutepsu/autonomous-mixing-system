@@ -5,6 +5,7 @@ from enum import Enum
 
 from autonomous_mixing.core.records.actions import Action
 from autonomous_mixing.core.records.decision import Decision, Situation
+from autonomous_mixing.core.records.equalization import TrackEqPermission
 from autonomous_mixing.core.records.identifiers import (
     ArtifactId,
     DecisionId,
@@ -45,6 +46,9 @@ class ActionAdmissionPolicy:
     reference: VersionRef
     project_id: ProjectId
     gain_permissions: tuple[TrackGainPermission, ...]
+    # Bounded-EQ plan E2b (ADR-061 allowlist): explicit bell-EQ permissions; empty denies every EQ action. Admission
+    # does not read them before E2c.
+    eq_permissions: tuple[TrackEqPermission, ...] = ()
 
     def __post_init__(self) -> None:
         require_instance(self.reference, VersionRef, "ActionAdmissionPolicy.reference")
@@ -59,6 +63,16 @@ class ActionAdmissionPolicy:
         tracks = [permission.track_id for permission in self.gain_permissions]
         if len(set(tracks)) != len(tracks):
             raise ValueError("ActionAdmissionPolicy.gain_permissions must have at most one permission per track")
+        require_tuple_of(
+            self.eq_permissions,
+            TrackEqPermission,
+            "ActionAdmissionPolicy.eq_permissions",
+            nonempty=False,
+            distinct=False,
+        )
+        eq_tracks = [permission.track_id for permission in self.eq_permissions]
+        if len(set(eq_tracks)) != len(eq_tracks):
+            raise ValueError("ActionAdmissionPolicy.eq_permissions must have at most one permission per track")
 
 
 @dataclass(frozen=True)
@@ -175,6 +189,9 @@ class PreflightCode(Enum):
     INCOMPATIBLE_AUDIO = "incompatible_audio"
     UNSUPPORTED_DEPENDENCY = "unsupported_dependency"
     DAW_CONTROLLED_STATE = "daw_controlled_state"  # ADR-035: the offline renderer never executes a DAW state
+    # Bounded-EQ plan E2b staging boundary: the gain-only path cannot render or carry EQ, so any EQ-bearing state is
+    # refused. E2c narrows it to states whose EQ the processing spec cannot render (no ``eq_rule``).
+    UNSUPPORTED_EQ_STATE = "unsupported_eq_state"
 
 
 @dataclass(frozen=True)

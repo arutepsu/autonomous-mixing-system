@@ -764,6 +764,7 @@ def test_preflight_codes_are_exactly_the_planned_set():
         "INCOMPATIBLE_AUDIO",
         "UNSUPPORTED_DEPENDENCY",
         "DAW_CONTROLLED_STATE",  # ADR-035: the offline renderer never executes a DAW-controlled state
+        "UNSUPPORTED_EQ_STATE",  # bounded-EQ E2b staging boundary
     ]
 
 
@@ -822,3 +823,24 @@ def test_processing_spec_does_not_change_preflight_outcomes():
     # The specification is carried, not checked: existing rejections and their precedence are unchanged.
     request = _request(processing_spec=_processing_spec("2"), decision=_decision(3.0))
     assert preflight_execution(request).code is PreflightCode.ADMISSION_REJECTED
+
+
+# --- bounded-EQ staging boundary (E2b): EQ-bearing states are refused until E2c supports them ---------------
+from autonomous_mixing.core.records.equalization import BellEqSetting, ProjectEqState, TrackEqState  # noqa: E402
+
+
+def _with_eq(state: ProjectState, track: str) -> ProjectState:
+    setting = BellEqSetting(1000.0, -3.0, 1.0)
+    eq = ProjectEqState(state.project_id, state.revision, (TrackEqState(TrackId(track), setting),))
+    return dataclasses.replace(state, equalization=eq)
+
+
+@pytest.mark.parametrize("track", ["t2", "t1"])  # the gain target, and another track whose EQ a gain render drops
+def test_offline_preflight_refuses_a_state_carrying_eq(track):
+    result = preflight_execution(_for_state(_with_eq(_state(), track)))
+    rejected = _rejected(result, PreflightCode.UNSUPPORTED_EQ_STATE)
+    assert rejected.admission_rejection is None and "EQ" in rejected.explanation
+
+
+def test_the_same_request_without_eq_is_still_ready():
+    assert isinstance(preflight_execution(_for_state(_state())), MetadataReady)

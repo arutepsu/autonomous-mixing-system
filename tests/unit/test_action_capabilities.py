@@ -21,6 +21,7 @@ from autonomous_mixing.core.records.capabilities import (
     RendererCapabilities,
 )
 from autonomous_mixing.core.records.context import AssertionSource, MusicalContext, TrackRole
+from autonomous_mixing.core.records.equalization import AvailableTrackEq, BellEqBounds
 from autonomous_mixing.core.records.identifiers import (
     ArtifactId,
     CheckpointId,
@@ -70,11 +71,15 @@ def _view(gain_actions=(), *, scope=None, **overrides) -> ActionCapabilityView:
 
 
 @pytest.mark.parametrize(
-    ("record", "fields"),
+    ("record", "fields", "trailing_optional"),
     [
-        (GainBounds, [("minimum_db", float), ("maximum_db", float)]),
-        (RendererCapabilities, [("reference", VersionRef), ("gain_bounds", GainBounds | None)]),
-        (AvailableTrackGain, [("track_id", TrackId), ("bounds", GainBounds)]),
+        (GainBounds, [("minimum_db", float), ("maximum_db", float)], []),
+        (
+            RendererCapabilities,
+            [("reference", VersionRef), ("gain_bounds", GainBounds | None)],
+            [("bell_eq", BellEqBounds | None, None)],
+        ),
+        (AvailableTrackGain, [("track_id", TrackId), ("bounds", GainBounds)], []),
         (
             ActionCapabilityView,
             [
@@ -87,15 +92,18 @@ def _view(gain_actions=(), *, scope=None, **overrides) -> ActionCapabilityView:
                 ("scope", AnalysisScope),
                 ("gain_actions", tuple[AvailableTrackGain, ...]),
             ],
+            [("eq_actions", tuple[AvailableTrackEq, ...], ())],
         ),
     ],
 )
-def test_record_fields_are_exact_and_required(record, fields):
-    assert [(f.name, f.type) for f in dataclasses.fields(record)] == fields
-    assert all(
-        f.default is dataclasses.MISSING and f.default_factory is dataclasses.MISSING
-        for f in dataclasses.fields(record)
-    )
+def test_record_fields_are_exact_and_required(record, fields, trailing_optional):
+    # The original fields stay exact and required. Bounded-EQ plan E2b appends only the ADR-061 allowlisted trailing
+    # fields, each defaulting to "no EQ" so every existing constructor and stored form is unchanged.
+    declared = dataclasses.fields(record)
+    required, trailing = declared[: len(fields)], declared[len(fields) :]
+    assert [(f.name, f.type) for f in required] == fields
+    assert all(f.default is dataclasses.MISSING and f.default_factory is dataclasses.MISSING for f in required)
+    assert [(f.name, f.type, f.default) for f in trailing] == trailing_optional
 
 
 @pytest.mark.parametrize(

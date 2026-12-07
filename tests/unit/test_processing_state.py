@@ -226,7 +226,13 @@ def test_records_are_immutable_and_have_no_duplicate_identity_fields():
         state.processing.track_gains[0].gain_db = -1.0
     assert isinstance(state.processing.track_gains, tuple)
     # ADR-035 adds the optional DAW parameter state (ADR-034 Option A); offline states leave it None.
-    assert {f.name for f in dataclasses.fields(ProjectState)} == {"snapshot", "processing", "audio", "daw"}
+    assert {f.name for f in dataclasses.fields(ProjectState)} == {
+        "snapshot",
+        "processing",
+        "audio",
+        "daw",
+        "equalization",
+    }
     assert state.daw is None
 
 
@@ -368,8 +374,9 @@ def test_derived_state_is_only_a_candidate_record():
     previous = _state()
     candidate = _derive(previous, *_render_step(previous, -3.0, 2))
     assert isinstance(candidate, ProjectState)
-    assert {f.name for f in dataclasses.fields(candidate)} == {"snapshot", "processing", "audio", "daw"}
+    assert {f.name for f in dataclasses.fields(candidate)} == {"snapshot", "processing", "audio", "daw", "equalization"}
     assert candidate.daw is None  # the offline derivation never creates DAW parameter state
+    assert candidate.equalization is None  # no EQ derivation before bounded-EQ plan E2c
 
 
 # --- audit F1: gain settings require consistent artifact replacement ------------------------
@@ -558,3 +565,19 @@ def test_genuinely_new_candidate_revision_passes():
     state = _rendered_state()
     candidate = _derive(state, _candidate_receipt(state, "r2"), _gain_action(state))
     assert candidate.revision == Revision("r2")
+
+
+# --- bounded-EQ staging boundary (E2b): derivation never drops a previous state's EQ ----------------------
+from autonomous_mixing.core.records.equalization import BellEqSetting, ProjectEqState, TrackEqState  # noqa: E402
+
+
+@pytest.mark.parametrize("track", ["t2", "t1"])
+def test_candidate_derivation_refuses_a_previous_state_carrying_eq(track):
+    plain = _state()
+    eq = ProjectEqState(
+        plain.project_id, plain.revision, (TrackEqState(TrackId(track), BellEqSetting(1e3, -3.0, 1.0)),)
+    )
+    previous = _state(equalization=eq)
+    receipt, action = _render_step(previous, -3.0, 2)
+    with pytest.raises(ValueError, match="EQ"):
+        _derive(previous, receipt, action)

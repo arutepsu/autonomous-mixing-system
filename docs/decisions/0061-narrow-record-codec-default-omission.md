@@ -33,3 +33,12 @@ The alternative is a run-store schema 3 and new run-file schemas without migrati
 - The pins cover representative constants from the recording-contract tests, not every record type in the registry. The existing real-trace round-trip test covers canonical stability more broadly.
 - Defaults other than `None` and `()` are deliberately unsupported. A field needing another default needs a new decision.
 - Equality of decoded records is unaffected, because a filled default equals the in-memory default exactly.
+
+## Addendum, 7 December 2026: first allowlist entries (bounded-EQ increment E2b)
+
+This ADR is still Proposed; this addendum records the first reviewed entries, as decision 5 requires, and changes no decision above. `OMITTABLE_DEFAULT_FIELDS` now holds exactly six pairs: `project.ProjectState.equalization`, `admission.ActionAdmissionPolicy.eq_permissions`, `capabilities.RendererCapabilities.bell_eq`, `capabilities.ActionCapabilityView.eq_actions`, `mix.ProcessingSpec.eq_rule` and `rendering.RenderPlan.target_eq`, each a trailing field with default `None` or `()`.
+
+- Three further legacy pins (render plan, action capability view, DAW-controlled state) were captured with the code at `79799dd` before any record edit and are asserted in `tests/unit/test_equalization_records.py`. The nine E2a pins are unchanged and still pass.
+- Per entry, tests show omission of the default, decoding of the old stored form, byte-stable round trips of non-default values, refusal of malformed values and of explicitly stored defaults, and that other fields keep the exact rule.
+- The scratch schema-2 store from E2a reopened under E2b with equal records.
+- Store schema, run-file and packet formats are still unchanged. The consequence "old readers refuse records that use a new field" now applies to these six fields.

@@ -48,9 +48,18 @@ def _registry() -> dict[str, type]:
 _TYPES = _registry()
 _NAMES = {value: key for key, value in _TYPES.items()}
 
-# ADR-061: (record tag, field) pairs that may be omitted when equal to their declared default. Empty until a record
-# actually gains such a field (bounded-EQ plan E2b); every entry needs its own review.
-OMITTABLE_DEFAULT_FIELDS: frozenset[tuple[str, str]] = frozenset()
+# ADR-061: (record tag, field) pairs that may be omitted when equal to their declared default; every entry needs its
+# own review. Bounded-EQ plan E2b adds the six trailing EQ fields, so every gain-only record keeps its stored bytes.
+OMITTABLE_DEFAULT_FIELDS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("project.ProjectState", "equalization"),
+        ("admission.ActionAdmissionPolicy", "eq_permissions"),
+        ("capabilities.RendererCapabilities", "bell_eq"),
+        ("capabilities.ActionCapabilityView", "eq_actions"),
+        ("mix.ProcessingSpec", "eq_rule"),
+        ("rendering.RenderPlan", "target_eq"),
+    }
+)
 
 _ALLOWED_DEFAULTS = (None, ())
 

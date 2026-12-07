@@ -9,6 +9,7 @@ from datetime import datetime
 
 from autonomous_mixing.core.records.artifacts import ArtifactKind, AudioArtifact
 from autonomous_mixing.core.records.daw_binding import DawFaderReading, DawTrackBinding
+from autonomous_mixing.core.records.equalization import ProjectEqState
 from autonomous_mixing.core.records.identifiers import ArtifactId, CheckpointId, ProjectId, Revision, TrackId
 from autonomous_mixing.core.records.invariants import (
     require_finite,
@@ -246,6 +247,9 @@ class ProjectState:
     audio: ArtifactCheckpoint
     # ADR-035: a trailing optional field, so every offline state and constructor stays exactly as before.
     daw: DawParameterState | None = None
+    # Bounded-EQ plan E2b (ADR-061 allowlist): offline bell-EQ slots; None is no EQ on any track. A DAW-controlled
+    # state never carries EQ (native EQ is E4). No consumer renders or derives EQ before E2c.
+    equalization: ProjectEqState | None = None
 
     def __post_init__(self) -> None:
         require_instance(self.snapshot, ProjectSnapshot, "ProjectState.snapshot")
@@ -256,12 +260,26 @@ class ProjectState:
         if self.daw is not None:
             require_instance(self.daw, DawParameterState, "ProjectState.daw")
             self.daw.validate_against(self.snapshot)
+        if self.equalization is not None:
+            self._validate_equalization(self.equalization)
         for gain in self.processing.track_gains:
             member = self.audio.artifact_for(gain.input_artifact.artifact_id)
             if member is not None and member != gain.input_artifact:
                 raise ValueError(
                     f"fixed input {gain.input_artifact.artifact_id} differs from the audio member with the same ID"
                 )
+
+    def _validate_equalization(self, equalization: ProjectEqState) -> None:
+        require_instance(equalization, ProjectEqState, "ProjectState.equalization")
+        if self.daw is not None:
+            raise ValueError("a DAW-controlled state cannot carry offline EQ state (native DAW EQ is not supported)")
+        if (equalization.project_id, equalization.revision) != (self.snapshot.project_id, self.snapshot.revision):
+            raise ValueError("EQ state does not match the snapshot's project and revision")
+        self.snapshot.require_known_tracks(equalization.track_ids, "ProjectState.equalization")
+        gained = {gain.track_id for gain in self.processing.track_gains}
+        missing = sorted(str(t) for t in equalization.track_ids - gained)
+        if missing:
+            raise ValueError(f"EQ tracks need an explicit gain state (their fixed input): {', '.join(missing)}")
 
     @property
     def project_id(self) -> ProjectId:
