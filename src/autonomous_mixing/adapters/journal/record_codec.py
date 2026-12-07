@@ -9,6 +9,13 @@ Encoding: a record is ``{"$t": "<module>.<Class>", "f": {field: value}}``; an en
 timezone-aware datetime ``{"$dt": iso}`` (naive datetimes are refused); a float its shortest round-trip ``repr``
 (``-0.0`` kept, non-finite refused); ``bool``, ``int``, ``str`` and ``None`` as themselves. Anything else is refused.
 Callers that persist a record must also check ``decode(loads(dumps(encode(record)))) == record``.
+
+Field sets are exact: a stored record must carry exactly its class's init fields. The single exception (ADR-061,
+Proposed) is ``OMITTABLE_DEFAULT_FIELDS``, an explicit allowlist of ``(record tag, field)`` pairs whose field has a
+declared default of ``None`` or ``()``. Such a field is omitted on encode when it holds exactly that default and
+default-filled on decode when absent, so a record that later gains a trailing optional field keeps the byte-identical
+form of every value that does not use it. Stored explicitly with its default, it is non-canonical and refused. Nothing
+else may be missing, and there is no general "accept missing defaults" rule. The allowlist is validated at import.
 """
 
 import dataclasses
@@ -41,6 +48,48 @@ def _registry() -> dict[str, type]:
 _TYPES = _registry()
 _NAMES = {value: key for key, value in _TYPES.items()}
 
+# ADR-061: (record tag, field) pairs that may be omitted when equal to their declared default. Empty until a record
+# actually gains such a field (bounded-EQ plan E2b); every entry needs its own review.
+OMITTABLE_DEFAULT_FIELDS: frozenset[tuple[str, str]] = frozenset()
+
+_ALLOWED_DEFAULTS = (None, ())
+
+
+def _omittable(types: dict[str, type], pairs) -> dict[str, dict[str, object]]:
+    """Validate allowlist ``pairs`` against ``types``; return ``{tag: {field: declared default}}`` (``ValueError``)."""
+    result: dict[str, dict[str, object]] = {}
+    for pair in pairs:
+        if not (isinstance(pair, tuple) and len(pair) == 2 and all(isinstance(p, str) for p in pair)):
+            raise ValueError(f"allowlist entry {pair!r} is not a (record tag, field) pair")
+        tag, name = pair
+        cls = types.get(tag)
+        if cls is None or not dataclasses.is_dataclass(cls):
+            raise ValueError(f"allowlist entry {pair!r}: {tag!r} is not a registered record dataclass")
+        fields = {f.name: f for f in dataclasses.fields(cls) if f.init}
+        if name not in fields:
+            raise ValueError(f"allowlist entry {pair!r}: {name!r} is not an init field of {tag}")
+        declared = fields[name]
+        if declared.default_factory is not dataclasses.MISSING:
+            raise ValueError(f"allowlist entry {pair!r}: a default_factory is not an exact declared default")
+        if declared.default is dataclasses.MISSING:
+            raise ValueError(f"allowlist entry {pair!r}: the field has no declared default")
+        if not _is_allowed_default(declared.default):
+            raise ValueError(f"allowlist entry {pair!r}: the declared default must be None or ()")
+        result.setdefault(tag, {})[name] = declared.default
+    return result
+
+
+def _is_allowed_default(value: object) -> bool:
+    return value is None or (type(value) is tuple and value == ())
+
+
+def _is_default(value: object, default: object) -> bool:
+    """Exactly the declared default: ``None`` by identity, ``()`` as an empty built-in tuple (never by truthiness)."""
+    return value is None if default is None else type(value) is tuple and value == ()
+
+
+_OMITTABLE = _omittable(_TYPES, OMITTABLE_DEFAULT_FIELDS)
+
 
 def encode(value: object) -> object:
     """The JSON-ready canonical form of ``value``; raises ``ValueError`` for anything that is not exactly encodable."""
@@ -69,7 +118,15 @@ def encode(value: object) -> object:
         name = _NAMES.get(type(value))
         if name is None:
             raise ValueError(f"{type(value).__name__} is not a core record type")
-        return {"$t": name, "f": {f.name: encode(getattr(value, f.name)) for f in dataclasses.fields(value)}}
+        omittable = _OMITTABLE.get(name, {})
+        return {
+            "$t": name,
+            "f": {
+                f.name: encode(getattr(value, f.name))
+                for f in dataclasses.fields(value)
+                if not (f.name in omittable and _is_default(getattr(value, f.name), omittable[f.name]))
+            },
+        }
     raise ValueError(f"{type(value).__name__} is not exactly serializable")
 
 
@@ -111,9 +168,17 @@ def _decode(data: object) -> object:
             if cls is None or not dataclasses.is_dataclass(cls) or not isinstance(data["f"], dict):
                 raise ValueError(f"unknown record tag {data['$t']!r}")
             names = {f.name for f in dataclasses.fields(cls) if f.init}
-            if set(data["f"]) != names:
+            omittable = _OMITTABLE.get(data["$t"], {})
+            stored = set(data["f"])
+            if stored - names or names - stored - set(omittable):
                 raise ValueError(f"stored fields of {data['$t']} differ from the record's")
-            return cls(**{name: _decode(value) for name, value in data["f"].items()})
+            values = {name: _decode(value) for name, value in data["f"].items()}
+            explicit = sorted(n for n in stored & set(omittable) if _is_default(values[n], omittable[n]))
+            if explicit:
+                raise ValueError(
+                    f"non-canonical {data['$t']}: allowlisted default stored explicitly: {', '.join(explicit)}"
+                )
+            return cls(**values)  # absent allowlisted fields take their declared default
     except (TypeError, KeyError) as error:
         raise ValueError(f"invalid canonical record form: {error}") from error
     raise ValueError("not a canonical record form")
