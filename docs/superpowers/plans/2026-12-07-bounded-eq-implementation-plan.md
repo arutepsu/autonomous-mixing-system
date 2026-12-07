@@ -179,7 +179,7 @@ New and extended files under `tests/unit/`, plus updates to `tests/architecture/
 - **Unavailable cases, with no numerical floor:**
   - range power exactly 0: all of that subject's observations are `Unavailable("no signal power in range")`;
   - band power exactly 0: that band is `Unavailable`;
-  - fewer frames than `nperseg`, or a band edge at or above Nyquist: `Unavailable`.
+  - fewer frames than `nperseg`, any grid edge at or above Nyquist, or any band without a Welch bin: every value is `Unavailable`. Relative levels require the complete declared grid; no partial-grid denominator is substituted (E1b review clarification).
 - **Explicitly not provided:** no peak list, local-contrast metric, "resonance" label, confidence or threshold. Neighbouring values are visible to the agent in the table. A contrast metric is deferred and would need its own justification under SR-08.
 - **Size:** 5 subjects × 27 = 135 observations per measurement. E2c includes a packet- and response-schema size test, using scripted data and no call. Fallback if limits bite: a half-octave grid (17 bands), decided **before** any study data are measured.
 

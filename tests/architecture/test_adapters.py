@@ -219,6 +219,8 @@ ANALYSIS_EDGES = {
     "thresholds": (set(), {"numpy"}),
     # dist10 long scale-factor-band mapping (front-end contract §3.6, Task 3N, 2026-11-16): stdlib and NumPy only.
     "bands": (set(), {"numpy"}),
+    # Descriptive third-octave Welch band spectrum (bounded-EQ plan E1b, 2026-12-07): result records and SciPy Welch.
+    "band_spectrum": (_r("observation"), {"numpy", "scipy"}),
     # dist10 clip-to-band front end (front-end contract §2-§3.6, Task 3O, 2026-11-16): composes exactly the reviewed
     # kernels; stdlib and NumPy only otherwise.
     "front_end": (
