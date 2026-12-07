@@ -169,7 +169,7 @@ def _s(*names: str) -> set[str]:
 
 # G10: exact edges inside the rendering adapter (module -> (project imports, third-party packages)).
 RENDERING_EDGES = {
-    "dsp": (set(), {"numpy"}),
+    "dsp": (set(), {"numpy", "scipy"}),  # scipy: causal bell-EQ sosfilt (bounded-EQ plan E1a)
     # locations and integrity moved to adapters.audio_io (ADR-028); their edges are AUDIO_IO_EDGES.
     "workspaces": (_s("locations") | _r("artifacts", "project", "rendering"), set()),
     "revalidation": (_a("workspaces"), set()),
