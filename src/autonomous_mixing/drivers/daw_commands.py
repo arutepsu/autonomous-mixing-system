@@ -56,6 +56,7 @@ from autonomous_mixing.core.records.termination import TerminationReason
 from autonomous_mixing.core.records.verification import ExploratoryCriteria, ExploratoryFeedbackCriteria
 from autonomous_mixing.drivers.daw_runtime import (
     HYPOTHESIS_MODE,
+    MASKING_REPORTING,
     SCREENED_MODE,
     ConfigError,
     DawRunConfig,
@@ -256,6 +257,10 @@ def _status_of(config: DawToolConfig, run_id: str) -> dict:
             shown["awaiting_export"]["control_tracks"] = [track.value for track in controls]
     if request is not None and isinstance(request.configuration.criteria, ExploratoryFeedbackCriteria):
         shown["exploratory_feedback"] = {"mode": "bounded_feedback", "retention": "technical_only"}
+    if request is not None and request.provider_binding is not None:
+        reporting = _masking_reporting(request)
+        if reporting is not None:
+            shown["masking_reporting"] = reporting
     if request is not None and request.provider_binding is not None:
         shown["classification"] = "provider_evidence_unavailable"  # never resumable or healthy on status's word
         shown["explanation"] = PROVIDER_UNVERIFIED
@@ -619,7 +624,7 @@ def start(config: DawToolConfig, run: DawRunConfig, run_id: str, accept: DawFade
             max_audit_record_bytes=run.max_audit_record_bytes, known_alignments=run.known_alignments, clock=clock,
             identities=identities, provider_transport_factory=provider_transport_factory,
             fl_transport_factory=fl_transport_factory, objective_approvals=run.objective_approvals,
-            diagnosis_mode=run.diagnosis_mode,
+            diagnosis_mode=run.diagnosis_mode, masking_reporting=run.masking_reporting,
         )  # fmt: skip
     except (ConfigError, RuntimeRefusal):
         raise
@@ -769,13 +774,30 @@ _EXPLORATORY_LABEL = (
 )
 
 
+def _masking_reporting(request) -> dict | None:
+    """ADR-060: the supplemental reporting selection derived from the stored request's definitions, never the run file.
+
+    Read-only: mismatched stored definitions are shown as such here; reopening refuses them."""
+    from autonomous_mixing.adapters.decision_agent.coverage import PARTIAL_REPORT_USE
+    from autonomous_mixing.drivers.agent_runtime import RuntimeRefusal, partial_reporting_of
+
+    try:
+        report = partial_reporting_of(request)
+    except RuntimeRefusal as refusal:
+        return {"mode": "unavailable", "problem": str(refusal)}
+    return None if report is None else {"mode": MASKING_REPORTING, "meaning": PARTIAL_REPORT_USE}
+
+
 def _labels(result) -> list[str]:
-    """The run's fixed labels, from its recorded binding, criteria and trace only (ADR-046, ADR-051, ADR-052)."""
+    """The run's fixed labels, from its recorded binding, criteria and trace only (ADR-046, ADR-051, ADR-052, ADR-060)."""
     hypotheses = isinstance(result.request.provider_binding, HypothesisProviderRunBinding)
     exploratory = isinstance(result.request.configuration.criteria, ExploratoryCriteria)
     lines = [_WEIGHED_HYPOTHESIS_LABEL if exploratory else _HYPOTHESIS_LABEL] if hypotheses else []
     if isinstance(result.request.configuration.criteria, ExploratoryFeedbackCriteria):
         lines.append("bounded exploratory feedback: technical retention only; no claim that the mix improved")
+    reporting = _masking_reporting(result.request) if result.request.provider_binding is not None else None
+    if reporting is not None:
+        lines.append(f"masking reporting {reporting['mode']}: {reporting.get('meaning', reporting.get('problem'))}")
     if _objective_driven(result):
         lines.append(_OBJECTIVE_LABEL)
     if any(isinstance(e.payload, ReadyForAdmission) and isinstance(e.payload.decision.outcome, ProposeExploratoryAction)

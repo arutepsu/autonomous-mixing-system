@@ -7,20 +7,28 @@ not a detected fault.
 
 Binding: a coverage row of this rule needs the configured policy, and a configured policy needs exactly one matching row
 per job. A missing or mismatched policy is a ``ValueError`` while the packet is built, so before any provider call.
+
+ADR-060 (Proposed): an explicitly selected run also carries ``partial_report``, the identity of P1's partial completion
+report, reconstructed by the driver from the run's stored analysis definitions. ``partial_completion_report`` then
+groups the CURRENT partial observations per frozen direction, copies their recorded values with their aliases and checks
+their consistency; it recomputes nothing and never sends reasons. Without the option, partial observations are refused.
 """
 
 from dataclasses import dataclass
 
 from autonomous_mixing.core.records.decision_exchange import canonical_json, sha256_text
 from autonomous_mixing.core.records.diagnosis import DiagnosisCoverage, DiagnosisReport, ProblemFamily
-from autonomous_mixing.core.records.identifiers import DiagnosisCoverageId
+from autonomous_mixing.core.records.identifiers import DiagnosisCoverageId, VersionRef
 from autonomous_mixing.core.records.masking_diagnosis import (
     EXPERIMENTAL_DIAGNOSIS_METHOD_NAME,
+    EXPERIMENTAL_DIAGNOSIS_METRICS,
     EXPERIMENTAL_HYPOTHESIS_METHOD_NAME,
     ExperimentalMaskingDiagnosisJob,
     ExperimentalMaskingDiagnosisPolicy,
     ExperimentalMaskingHypothesisPolicy,
 )
+from autonomous_mixing.core.records.masking_measurement import P1_PARTIAL_COMPLETION_REPORT, P1_PARTIAL_METRICS
+from autonomous_mixing.core.records.observation import MeasuredScalar, Unavailable
 
 LIMITATIONS = (
     "uncalibrated_rule",
@@ -44,10 +52,13 @@ class MaskingCoverageContext:
     policy: ExperimentalMaskingDiagnosisPolicy
     bands: tuple[tuple[tuple[int, int, float], ...], ...]
     fft_size: int
+    partial_report: VersionRef | None = None  # ADR-060: set only for an explicitly selected partial reporting run
 
     def __post_init__(self) -> None:
         if not isinstance(self.policy, ExperimentalMaskingDiagnosisPolicy):
             raise ValueError("coverage context needs the frozen experimental diagnosis policy")
+        if self.partial_report is not None and self.partial_report != P1_PARTIAL_COMPLETION_REPORT:
+            raise ValueError("coverage context partial report must be p1.experimental.partial_completion@1 or None")
         if type(self.fft_size) is not int or self.fft_size < 2 or self.fft_size % 2:
             raise ValueError("coverage context fft_size must be a positive even integer")
         if not isinstance(self.bands, tuple) or not self.bands:
@@ -77,7 +88,7 @@ class HypothesisCoverageContext(MaskingCoverageContext):
     def __post_init__(self) -> None:
         if not isinstance(self.policy, ExperimentalMaskingHypothesisPolicy):
             raise ValueError("hypothesis coverage needs its frozen hypothesis policy")
-        MaskingCoverageContext(self.policy.source_policy, self.bands, self.fft_size)
+        MaskingCoverageContext(self.policy.source_policy, self.bands, self.fft_size, self.partial_report)
 
 
 def mapping_sha256(context: MaskingCoverageContext) -> str:
@@ -182,3 +193,131 @@ def assessment(job: ExperimentalMaskingDiagnosisJob, context: MaskingCoverageCon
         rule["informational_screened_fraction_cutoff"] = screen.minimum_robust_fraction
         rule["meaning"] = "provisional interaction hypothesis, not an action basis; not proven audible masking"
     return document
+
+
+# --- ADR-060: partial completion report (packet @8) ----------------------------------------------------------------------
+
+PARTIAL_REPORT_USE = (
+    "Supplemental descriptive report. It does not diagnose a fault or grant permission, but may inform exploratory "
+    "judgement under the existing controls."
+)
+PARTIAL_REPORT_MEANING = {
+    "denominator": (
+        "every count and both fractions use N, the frozen tested cells of the run's initial state given by "
+        "frozen_cells; never a new denominator or the number of currently valid cells"
+    ),
+    "unknown": (
+        "an unknown cell is outside the current measurement domain (silent or low-energy target, invalid masker or "
+        "undefined margin); unknown is neither safe nor zero"
+    ),
+    "range": (
+        "every completion of the unknown cells has a robust count from known_robust_cells to "
+        "maximum_possible_robust_cells, and the fraction range divides both by N; it is not confidence, probability, "
+        "audibility or proven audible masking"
+    ),
+    "relation_to_diagnosis": (
+        "a separate supplemental measurement of the same uncalibrated experimental classification: diagnosis "
+        "coverage, candidates and the exact robust count, run length and other aggregates are unchanged and may remain "
+        "unavailable; the diagnosis rule's minimums, including its robust-fraction minimum, are not applied to this range"
+    ),
+    "classification": (
+        "complete: no unknown cell; partial: some cells unknown; uninformative: every cell unknown; no_support: the "
+        "frozen support has no cell"
+    ),
+    "use": PARTIAL_REPORT_USE,
+    "not_a_target": (
+        "neither a decrease, an increase nor availability establishes a desired balance, direction or correction size"
+    ),
+}
+_SUPPORT_METRIC = EXPERIMENTAL_DIAGNOSIS_METRICS[0][0]  # p1.experimental.support_cells@1: N
+_COUNT_KEYS = ("valid_cells", "unknown_cells", "known_robust_cells", "maximum_possible_robust_cells")
+_FRACTION_KEYS = ("robust_fraction_lower", "robust_fraction_upper")
+_PARTIAL_KEYS = dict(zip((m for m, _ in P1_PARTIAL_METRICS), (*_COUNT_KEYS, *_FRACTION_KEYS), strict=True))
+
+
+def _count(observation) -> int:
+    result = observation.result
+    if (
+        not isinstance(result, MeasuredScalar)
+        or result.unit != "cells"
+        or not result.value >= 0
+        or result.value != int(result.value)
+    ):
+        raise ValueError(f"partial completion counts must be nonnegative integer cells ({observation.metric.name})")
+    return int(result.value)
+
+
+def partial_completion_report(observations, context, *, track_alias, observation_alias, scope_document) -> dict | None:
+    """The packet-@8 section from the CURRENT observations, or None when the context selects no report.
+
+    Values are copied from the recorded observations with their exact aliases; nothing is recomputed. ``ValueError``
+    (before any provider call) unless every frozen direction has exactly one consistent observation per metric, with
+    nonnegative integer counts, N equal to the frozen cell count and fractions equal to k/N and (k+u)/N.
+    """
+    partial = {metric for metric, _ in P1_PARTIAL_METRICS}
+    present = [o for o in observations if o.metric in partial]
+    if context is None or context.partial_report is None:
+        if present:
+            raise ValueError("partial completion observations need the run's explicit partial reporting option")
+        return None
+    source = context.policy.source_policy if isinstance(context, HypothesisCoverageContext) else context.policy
+    directions, used = [], set()
+    for job in source.jobs:
+        declared = job.measurements[0]
+        scope = declared.selector.scope
+
+        def one(metric):
+            found = [o for o in observations if o.metric == metric and o.scope == scope]
+            if len(found) != 1:
+                raise ValueError(
+                    f"partial completion report needs exactly one current {metric.name} observation per frozen direction"
+                )
+            (observation,) = found
+            if (observation.analyzer, observation.analysis_spec) != (declared.analyzer, declared.analysis_spec):
+                raise ValueError("a partial completion observation has another analyzer or specification")
+            return observation
+
+        support = one(_SUPPORT_METRIC)
+        rows = {metric: one(metric) for metric in _PARTIAL_KEYS}
+        used.update(o.observation_id for o in rows.values())
+        n = _count(support)
+        v, u, k, maximum = (_count(rows[m]) for m, _ in P1_PARTIAL_METRICS[:4])
+        if n != job.support.cell_count:
+            raise ValueError("partial completion report: N differs from the frozen cell count of its direction")
+        if v + u != n or k > v or maximum != k + u:
+            raise ValueError("partial completion counts are inconsistent (v + u = N, k <= v, maximum = k + u)")
+        lower, upper = (rows[m].result for m, _ in P1_PARTIAL_METRICS[4:])
+        if n == 0:
+            consistent = isinstance(lower, Unavailable) and isinstance(upper, Unavailable)
+        else:
+            consistent = all(
+                isinstance(r, MeasuredScalar) and r.unit == "fraction" and r.value == expected
+                for r, expected in ((lower, k / n), (upper, (k + u) / n))
+            )
+        if not consistent:
+            raise ValueError("partial completion fractions differ from k/N and (k+u)/N")
+
+        def entry(observation):
+            alias = observation_alias(observation)
+            result = observation.result
+            if isinstance(result, MeasuredScalar):
+                return {"value": result.value, "evidence": alias}
+            return {"unavailable": True, "evidence": alias}
+
+        document = {
+            "direction": {"masker": track_alias(scope.track_ids[0]), "target": track_alias(scope.track_ids[1])},
+            "scope": scope_document(scope),
+            "classification": "no_support" if n == 0 else "uninformative" if v == 0 else "complete" if u == 0
+            else "partial",
+            "frozen_cells": entry(support),
+        }  # fmt: skip
+        document.update((_PARTIAL_KEYS[m], entry(o)) for m, o in rows.items())
+        directions.append(document)
+    if any(o.observation_id not in used for o in present):
+        raise ValueError("a partial completion observation lies outside every frozen direction")
+    directions.sort(key=lambda d: (d["direction"]["masker"], d["direction"]["target"], d["scope"]["time_range"]))
+    return {
+        "method": [context.partial_report.name, context.partial_report.version],
+        "meaning": PARTIAL_REPORT_MEANING,
+        "directions": directions,
+    }

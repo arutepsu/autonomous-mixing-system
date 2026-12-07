@@ -4042,3 +4042,82 @@ One isolated full suite: 8,572 passed, 4 skipped, no failures/errors, exit 0 in 
 ### 2026-12-05 — Independent feedback review corrections
 
 Claude reported no blocking defect. Applied D1 schema-label binding check, D2 admission/advertised-control no-op wording and D3 schema-5 guidance. Nine new regressions failed first; two controls passed. Strengthened measured-feedback, refusal and no-op tests. Focused 73 passed; broad targeted 712 passed including architecture in 86.18 s. The previous full suite 8,572/4 skipped predates these corrections; no new full-suite result is claimed. ADR-058 and the experiment specification append R1 final-verified-state reporting rules, refusal-counting caveats and the unresolved matched post-rejection-policy choice. Review and logs preserved create-only in evaluation/feedback-review-corrections-v001. No model call, MIDI, audio preparation, live operation or commit. Concurrent report chapter edits preserved.
+
+### 2026-12-07 — Masking feedback availability design review
+
+Owner accepted narrow review. Read existing screening/current validity code and frozen HT02 margins/flags; no production change. Confirmed any invalid fixed cell makes legacy aggregate unavailable. Compared honest counts-only disclosure, partial completion ranges with unchanged denominator, changing-denominator statistics, action-envelope reserve support and energy-floor relaxation. Recommend an explicitly new partial-reporting prototype, preserving legacy exact aggregates/diagnosis and all existing action/guard behavior. Stored-data diagnostics: N3,685, valid3,593, unknown92, known robust639; count completion range639–731 (17.34%–19.84%), initial exact735 (19.95%). This proxy decline does not validate the cut, which worsened recorded-reference level error. Bounds are combinatorial completions, not confidence/perception. Exhaustive arithmetic checks:1,092 ternary patterns/5,460 binary completions, lengths1–6. Ideal reserve preview retains3,596 at1.5 dB/3,386 at3 dB, whereas native retained3,593; not a transform guarantee. Draft review saved in 2026-12-07-masking-feedback-availability-review.md; diagnostics under evaluation/masking-availability-review-v001. Concrete integration/versioning not yet specified; no new threshold, production code/test change, provider/MIDI/render/private access or commit.
+
+### 2026-12-07 — Partial-masking feedback implementation brief drafted
+
+Owner accepted writing a concrete brief. Inspected exact three-metric diagnosis records, analyzer/evidence verifier, owned assembly/factory and packet projection. Wrote P1 supplemental measurements/evidence then P2 explicit schema-6 reporting selection and selective packet8. Six new metric identities, unchanged original N and legacy diagnosis/guards; no Situation/RunRequest/provider-binding field changes proposed. P1 uses existing Observation and direct analysis requests; no runtime activation yet. P2 freezes selection in full supplemental analysis-definition set and derives it on reopen; legacy packet6/7 and old schemas stay unchanged, prompt7/response4 preserved. New evidence schema5 only for supplemental requests, with recomputation of new scalars from persisted inputs; no claim old verifier independently recomputes every scalar. Tests-first scopes, synthetic completion checks, byte pins, architecture responsibilities and one final full suite specified. Brief is draft/uncommitted; no implementation, new provider/MIDI/render/private access or commit.
+
+### 2026-12-07 — Partial masking completion report P1 implemented (uncommitted)
+
+The owner approved plan decisions D1–D6 with two review corrections: in B9, `schema_version` and the new observation entries are compared separately; B11/D3 claim internal consistency only, not authenticity. P1 is implemented tests-first. P2, drivers, packets, provider, MIDI, rendering and installation are untouched.
+
+- Core changes are constants only (the report identity and six `p1.experimental.partial.*@1` metrics) and evidence version "5" in `AnalysisEvidenceReference`.
+- A new NumPy-only helper, `partial_masking`, does the classification.
+- `directional_analysis` supplies explicit supplemental observations, writes schema 5 per group and verifies schema 5 by recomputation.
+- New tests: 16 helper cases (exhaustive check of 1,092 patterns and 5,460 completions) and 32 analyzer/evidence cases.
+
+**Failing first.** Both new modules failed at collection (ImportError) before implementation. The three legacy byte/record-encoding pins were captured on the unmodified tree, so they passed by construction.
+
+**Results.**
+- Helper alone: 16 passed after the helper existed.
+- Final focused P1 set and architecture: 603 passed. Other analyzer/runtime consumer modules: 953 passed.
+- Ruff check and format were clean on changed files; `git diff --check` was clean.
+
+**Deliberate faults, each reverted with hash checks:**
+- dividing by valid cells: 4 failures;
+- unknown counted as not robust: 5;
+- dropping the quiet-floor exception: 1;
+- an inclusive deadband: 3;
+- the verifier trusting the stored block: 7.
+
+**Fixture mistakes vs product defects.** No product defect was found. One fixture issue: the first version of the scope-limit test contradicted its own docstring and was rewritten before the first run. Separately, the fault script's first multi-line anchor did not match CRLF working-tree files; the script was rewritten with single-line anchors and the product files were restored byte for byte.
+
+**Compatibility.** Legacy-only evidence and records are byte-identical under the pins. Diagnosis is unchanged with extra observations present.
+
+No full suite was run (the brief defers it until after P2). The work is engineering reporting only, not calibration or evidence of a better balance. ADR-059 is Proposed.
+
+### 2026-12-07 — P1 partial reporting: two verifier error-handling fixes (uncommitted)
+
+The Codex review found two schema-5 verifier paths in which malformed stored data raised an exception other than the documented `ValueError`:
+- a `partial` block that is not a JSON object raised `AttributeError`;
+- a JSON integer beyond binary64 range in a stored grid raised `OverflowError` from float conversion.
+
+Six regression cases were added: a list, string or null block, and an oversized integer in each of three grids. All six failed first with those exceptions.
+
+The fixes, without broadening the verifier's catch-all:
+- the block type is checked before it is read;
+- stored-grid conversion maps `OverflowError`, `TypeError` and `ValueError` to `ValueError`;
+- stored grids must be finite. Canonical evidence cannot contain non-finite values, so this refuses nothing valid.
+
+After the fixes: 6 passed. The focused P1 set and architecture: 609 passed. Lint, format and whitespace are clean. Classification, legacy bytes and diagnosis are unchanged. P2 has not started; there was no provider call, MIDI, rendering or commit.
+
+### 2026-12-07 — P2 partial masking reporting activation implemented (ADR-060, Proposed)
+
+Implemented P2 tests-first from the reviewed plan (`docs/superpowers/plans/2026-12-07-partial-masking-p2-implementation-plan.md`; D1–D6 approved; B7 timing, nonnegative integer counts and reporting wording amended before implementation). Run-file schema 6 adds the exact `masking_reporting: "partial_completion_v1"` with ExploratoryFeedbackCriteria. The selection is frozen only as six stored definitions per frozen job, derived from the job's first diagnosis definition by changing metric and unit. `partial_reporting_of` recovers it on create and reopen and refuses incomplete or mismatched definitions by full contents. The coverage context's `partial_report` option selects packet @8, which is @7 plus a `partial_completion_report` section of copied values with exact current aliases. `SEMANTICS`, prompt @7, response schema @4 and diagnosis are unchanged. The `daw start`/`status` label is derived from the stored request. No threshold, action restriction or admission rule was added.
+
+Failing-first: config and packet modules 35 failed, 1 passed (the pin control); the runtime module failed at collection (missing `partial_reporting_of`). All failures were missing features.
+
+Fixture mistakes, not product defects, found while going green:
+- the planned byte pins for legacy create requests could not be stable: the request embeds the preparation digest and artifact content hashes, which depend on the temporary root (the earlier capture's apparent determinism did not hold). They were replaced by structural pins (paths normalized, every 64-hex digest replaced by its first-appearance index), captured with the HEAD driver modules and identical on the P2 tree: screened `6d3560d11484111e168834fd105a70a718d0f33d075536e3ea0f17db7142fc2c`, interaction hypotheses `92c6aa8f44742d9420fa3a43e54d03a41ecf3258fd647b493419c875abc0f209`. Limitation: they do not pin the content behind a digest;
+- cross-root comparisons of definitions, policy and the diagnosis section needed the same digest and alias normalization;
+- one test borrowed criteria from a situation with another scope; one read `unavailable` from the wrong key; one regex was written with literal backspace characters;
+- review found that the "five of six" mismatch case was skipped because the core RunRequest refused it first, so a subset-acceptance fault would have passed; the fixture now also removes the metric id, and the case reaches `partial_reporting_of`. "Wrong specification" stays a genuine core refusal (skip).
+
+Deliberate faults, each restored with its file hash checked: (a) version by observation presence, (b) N from the valid count, (c) reopen not from stored definitions, (d) SEMANTICS text added, (e) subset accepted silently: all caught. New P2 tests: 57 passed, 1 skipped. The focused consumer run was stopped at about 38% with no failures, before final formatting; the full suite supersedes it. Lint, format (only changed lines in previously formatted modules), `git diff --check` and whitespace are clean.
+
+One isolated full suite (2026-12-07 12:35:56Z–13:00:44Z): 8695 passed, 5 skipped, exit 0; start and end source hashes identical. Records are kept untracked in `.superpowers/sdd/partial-masking-p2-review-v001/` (the planned `evaluation/` folder has no root in this repository): `full-suite.txt` SHA-256 f158ac1cd9d48636e24cecc72c1ba9defef30bfa35bc194b4b9d201563b5bdf7, source hashes 5230fff33e19310badfa35390d674c9d428d79008277a7c545aefd65e4699f11.
+
+Status: P1 and P2 are engineering reporting changes, not scientific calibration; no live provider has accepted packet @8. No provider call, MIDI, rendering, installation, private-reference access or commit; thesis chapters and existing experiment files untouched.
+
+### 2026-12-07 — P2 review follow-up: explicit selection must match stored definitions
+
+Codex review found that a custom request factory could add all six partial definitions while `masking_reporting` was omitted, so `create` activated reporting implicitly, contrary to the plan's requirement that the recovered selection match the explicit option. Fixed tests-first:
+- after attaching the provider binding, `create` compares `partial_reporting_of(request)` with the requested selection and refuses a mismatch (`ValueError`) before constructing external transports;
+- `daw status` and the start/continue label now show mismatched stored definitions as mode `unavailable` ("masking reporting unavailable: …") instead of `None`;
+- `daw start --run-config` help names schemas 1 to 6 (previously 1 to 4); the existing help test's assertion was updated accordingly.
+
+Failing-first: the factory regression did not raise, the label test saw mode `None`, and the help test did not find "schemas 1 to 6"; all were missing behaviour. After the fix: P2, hypothesis CLI, agent runtime, run config, DAW CLI, feedback runtime and architecture suites 663 passed, 1 skipped (the core-refused "wrong specification" shape). Deliberate fault (f), removing the new guard, was caught and the file restored to its hash. Lint, format and `git diff --check` are clean. The full suite was not repeated; the earlier isolated run (8695 passed, 5 skipped) predates this follow-up. ADR-060 (Proposed) and the brief's deviation list were updated in place. No provider call, MIDI, rendering, installation, private-reference access or commit.

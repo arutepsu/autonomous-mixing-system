@@ -69,6 +69,9 @@ One file per decision, named `NNNN-short-title.md`. Accepted ADRs are not edited
 
 | [058](0058-feedback-run-configuration-and-packet.md) | Feedback run configuration and decision packet | 2026-12-04 | Proposed; schema 5 and feedback-only packet 7, ordinary packet 6 preserved |
 
+| [059](0059-partial-masking-completion-report.md) | Partial masking completion report (P1 measurements and evidence) | 2026-12-07 | Proposed; six supplemental metrics over the original N, evidence schema 5 per group, legacy bytes and diagnosis preserved |
+| [060](0060-partial-masking-reporting-activation.md) | Partial masking reporting activation (P2: run file, stored selection and packet 8) | 2026-12-07 | Proposed; run-file schema 6, selection frozen in stored definitions, packet 8 section, legacy and diagnosis preserved |
+
 ## Template
 
 ```markdown

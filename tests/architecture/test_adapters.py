@@ -272,10 +272,17 @@ ANALYSIS_EDGES = {
         ),
         {"numpy"},
     ),  # fmt: skip
+    # Partial completion reporting (ADR-059, Proposed, 2026-12-07): pure classification arithmetic shared by analysis
+    # and evidence verification; stdlib and NumPy only.
+    "partial_masking": (set(), {"numpy"}),
     # P1 R1 handoff, 2026-11-20: the directional AudioAnalyzer composes the reviewed kernels (front_end, masking,
     # bands, the qthr table), reads only through wav_input and verifies plans through masking_preparation.
+    # ADR-059 (2026-12-07) adds the partial_masking helper.
     "directional_analysis": (
-        {f"{ANALYSIS}.{m}" for m in ("front_end", "masking", "masking_preparation", "thresholds", "wav_input")}
+        {
+            f"{ANALYSIS}.{m}"
+            for m in ("front_end", "masking", "masking_preparation", "partial_masking", "thresholds", "wav_input")
+        }
         | {f"{PORTS}.analysis", f"{PORTS}.coordinator_runtime"}
         | _r(
             "analysis",
@@ -337,7 +344,7 @@ DECISION_AGENT_EDGES = {
         | {f"{PORTS}.coordinator_runtime", f"{PORTS}.decision_audit"}
         | _r("decision", "decision_exchange", "results"), set(),
     ),
-    "coverage": (_r("decision_exchange", "diagnosis", "identifiers", "masking_diagnosis"), set()),  # ADR-048 packet v4
+    "coverage": (_r("decision_exchange", "diagnosis", "identifiers", "masking_diagnosis", "masking_measurement", "observation"), set()),  # ADR-048 packet v4
     "request": (
         {f"{DECISION_AGENT}.coverage"}
         | _r("capabilities", "context", "decision", "decision_exchange", "diagnosis", "feedback", "identifiers",

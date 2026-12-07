@@ -570,6 +570,9 @@ INVENTORY = {
         "P1_EXACT_DUAL_MONO_PROFILE",
         "P1_FLOAT64_PROFILE",
         "P1_EXPERIMENTAL_METHOD",
+        # Partial completion reporting (ADR-059, Proposed, 2026-12-07): report identity and supplemental catalogue.
+        "P1_PARTIAL_COMPLETION_REPORT",
+        "P1_PARTIAL_METRICS",
         "ExperimentalMaskingPolicy",
         "ExperimentalSupport",
         "P1_SAMPLE_RATE_HZ",

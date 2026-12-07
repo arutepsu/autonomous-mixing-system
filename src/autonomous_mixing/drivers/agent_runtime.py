@@ -65,6 +65,8 @@ from autonomous_mixing.core.records.masking_diagnosis import (
 )
 from autonomous_mixing.core.records.masking_measurement import (
     P1_FLOAT64_PROFILE,
+    P1_PARTIAL_COMPLETION_REPORT,
+    P1_PARTIAL_METRICS,
     MaskingMeasurementPlan,
     MaskingPreparationRequest,
     bound_specification,
@@ -78,11 +80,12 @@ from autonomous_mixing.core.records.observation import AnalysisScope
 from autonomous_mixing.core.records.provider_run import DawAgentBinding, DawHypothesisAgentBinding
 from autonomous_mixing.core.records.results import Success
 from autonomous_mixing.core.records.run_report import RunSuspended
-from autonomous_mixing.core.records.verification import MetricSelector
+from autonomous_mixing.core.records.verification import ExploratoryFeedbackCriteria, MetricSelector
 from autonomous_mixing.core.records.verification_evidence import MeasurementDefinition
 from autonomous_mixing.drivers.daw_runtime import (
     DIAGNOSIS_MODES,
     HYPOTHESIS_MODE,
+    MASKING_REPORTING,
     SCREENED_MODE,
     ConfigError,
     DawToolConfig,
@@ -218,12 +221,38 @@ def _require_database(path, label):
         raise RuntimeRefusal(f"the {label} of the recorded run is not a usable database")
 
 
-def _coverage(policy):
-    """ADR-048/050: the one coverage context of a frozen policy, from the DSP adapter's own mapping tables."""
+def _coverage(policy, partial_report=None):
+    """ADR-048/050: the one coverage context of a frozen policy, from the DSP adapter's own mapping tables.
+
+    ``partial_report`` (ADR-060) is never part of the mapping digest: it is recovered from the stored definitions."""
     kind = (
         HypothesisCoverageContext if isinstance(policy, ExperimentalMaskingHypothesisPolicy) else MaskingCoverageContext
     )
-    return kind(policy, dist10_long_band_fft_bins(), 2 * (LONG_BINS - 1))
+    return kind(policy, dist10_long_band_fft_bins(), 2 * (LONG_BINS - 1), partial_report=partial_report)
+
+
+def _partial_definitions(policy) -> tuple[MeasurementDefinition, ...]:
+    """ADR-060: per frozen job, its first diagnosis definition with only metric and unit replaced, in metric order."""
+    return tuple(
+        replace(base, selector=MetricSelector(metric, base.selector.scope), unit=unit)
+        for base in (job.measurements[0] for job in measurement_policy_of(policy).jobs)
+        for metric, unit in P1_PARTIAL_METRICS
+    )
+
+
+def partial_reporting_of(request: RunRequest) -> VersionRef | None:
+    """ADR-060: the partial completion report a stored owned run selected, recovered from its analysis definitions.
+
+    None when no stored definition names a partial metric. Otherwise the stored partial definitions must be exactly the
+    expected ones (full contents, including analyzer, specification, alignment and ordered sources, in order);
+    anything else is a ``RuntimeRefusal`` before any provider or MIDI transport exists."""
+    partial = {metric for metric, _ in P1_PARTIAL_METRICS}
+    present = tuple(d for d in request.analysis_definitions if d.selector.metric in partial)
+    if not present:
+        return None
+    if present != _partial_definitions(request.provider_binding.diagnosis_policy):
+        raise RuntimeRefusal("stored supplemental partial-masking definitions are incomplete or mismatched")
+    return P1_PARTIAL_COMPLETION_REPORT
 
 
 class DawAgentRuntime:
@@ -252,16 +281,24 @@ class DawAgentRuntime:
         fl_transport_factory: Callable | None = None,
         objective_approvals: tuple[ApprovedObjective, ...] = (),
         diagnosis_mode: str = SCREENED_MODE,
+        masking_reporting: str | None = None,
     ) -> "DawAgentRuntime":
         """``objective_approvals`` (ADR-046) are producer-approved targets: checked, frozen as a content-addressed file
         whose digest the binding records, recorded once in the trace at the start and reloaded on reopen.
 
         ``diagnosis_mode`` (ADR-051) is one of ``DIAGNOSIS_MODES``: the screened rule, or informational interaction
         hypotheses over the same prepared support, which never justify a diagnosis-based action. It is recorded only as
-        the binding type; ``reopen`` takes no mode."""
+        the binding type; ``reopen`` takes no mode.
+
+        ``masking_reporting`` (ADR-060) is None or ``MASKING_REPORTING``: the latter adds the six supplemental partial
+        completion definitions per frozen job to the factory's input and needs explicit exploratory feedback criteria.
+        It is recorded only as those stored definitions; ``reopen`` recovers it from them. An invalid value fails before
+        any runtime directory exists; other criteria fail after preparation, before any provider or MIDI transport."""
         _validate(config, run_id, provider_config, api_key)
         if not isinstance(diagnosis_mode, str) or diagnosis_mode not in DIAGNOSIS_MODES:
             raise ValueError(f"diagnosis mode must be one of {DIAGNOSIS_MODES}")
+        if masking_reporting is not None and masking_reporting != MASKING_REPORTING:
+            raise ValueError(f"masking reporting must be None or {MASKING_REPORTING!r}")
         approvals = tuple(objective_approvals)
         require_instance(preparation, MaskingPreparationRequest, "preparation")
         if preparation.experimental_policy is None:
@@ -316,6 +353,8 @@ class DawAgentRuntime:
             jobs.append(ExperimentalMaskingDiagnosisJob(support, definitions))
         policy = ExperimentalMaskingDiagnosisPolicy(experimental_diagnosis_method(plan), plan, tuple(jobs))
         diagnostics = tuple(d for job in jobs for d in job.measurements)
+        if masking_reporting is not None:
+            diagnostics += _partial_definitions(policy)
         request = request_factory(plan, diagnostics)
         require_instance(request, RunRequest, "run request")
         if (
@@ -328,6 +367,10 @@ class DawAgentRuntime:
             d not in request.analysis_definitions for d in diagnostics
         ):
             raise ValueError("request must include the exact prepared diagnosis definitions and specification")
+        if masking_reporting is not None and not isinstance(
+            request.configuration.criteria, ExploratoryFeedbackCriteria
+        ):
+            raise ValueError("partial masking reporting needs explicit exploratory feedback criteria")
         interface = (provider_identity(provider_config), PROMPT, RESPONSE_SCHEMA)
         if diagnosis_mode == HYPOTHESIS_MODE:
             hypotheses = ExperimentalMaskingHypothesisPolicy(experimental_hypothesis_method(policy), policy)
@@ -336,6 +379,12 @@ class DawAgentRuntime:
         else:
             binding = DawAgentBinding(*interface, policy, settings)
         request = replace(request, provider_binding=binding)
+        # ADR-060: the selection a later reopen recovers from the stored definitions must be the explicit option
+        expected = None if masking_reporting is None else P1_PARTIAL_COMPLETION_REPORT
+        if partial_reporting_of(request) != expected:
+            raise ValueError(
+                "the request's partial masking definitions differ from the explicit masking reporting option"
+            )
         if plan.prepared.profile != preparation.profile:
             raise ValueError("the prepared P1 ingress profile differs from the preparation request")
         cls._preflight(config, request, plan.prepared.profile, preparation)
@@ -547,6 +596,7 @@ class DawAgentRuntime:
             settings = json.loads(request.provider_binding.runtime_settings)
             policy = request.provider_binding.diagnosis_policy
             plan = measurement_policy_of(policy).measurement_plan
+            partial_report = partial_reporting_of(request)  # ADR-060: refused before any store or transport opens
             try:
                 stored = load_prepared_plan(directory / "plans", plan.prepared_digest)
             except (PreparationStoreError, OSError) as error:  # never regenerated in its place
@@ -590,7 +640,7 @@ class DawAgentRuntime:
             )
             self.diagnosis = ConfiguredDiagnosisSource(policy=policy, identities=identities)
             # ADR-048: one context from the frozen policy, for the request and for its provenance check
-            coverage = _coverage(policy)
+            coverage = _coverage(policy, partial_report)
             self.evidence = ConfiguredDecisionEvidenceSource(
                 binding=request.provider_binding,
                 config=provider_config,

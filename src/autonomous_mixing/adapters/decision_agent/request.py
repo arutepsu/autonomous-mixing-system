@@ -1,7 +1,9 @@
 """Explicit provider input projection: ``Situation`` -> ``DecisionPacket`` (R3 Task 2; plan section 4).
 
 An allowlist projection, never ``asdict`` or the record codec: every outbound field is written here. The packet
-(schema ``autonomous_mixing.decision_packet@6``; explicit feedback runs use @7; ADR-045, ADR-046 and ADR-048, Proposed) carries:
+(schema ``autonomous_mixing.decision_packet@6``; explicit feedback runs use @7, and @8 when they also select ADR-060's
+partial completion report, which adds a ``partial_completion_report`` section to @7; ADR-045, ADR-046, ADR-048 and
+ADR-060, Proposed) carries:
 
 - producer context: per-track declared role (or null: unknown), protection, preferences as verbatim **data** with
   their assertion provenance; current absolute application gain per track and which coordinate it is;
@@ -53,7 +55,12 @@ The payload must not exceed ``PacketLimits.max_payload_bytes`` (UTF-8): an overs
 import hashlib
 from dataclasses import dataclass
 
-from autonomous_mixing.adapters.decision_agent.coverage import MaskingCoverageContext, assessment, matched_jobs
+from autonomous_mixing.adapters.decision_agent.coverage import (
+    MaskingCoverageContext,
+    assessment,
+    matched_jobs,
+    partial_completion_report,
+)
 from autonomous_mixing.core.records.capabilities import AvailableTrackGain
 from autonomous_mixing.core.records.context import AssertionSource
 from autonomous_mixing.core.records.decision import Situation
@@ -95,6 +102,19 @@ from autonomous_mixing.core.records.verification import (
 
 PACKET_SCHEMA = VersionRef("autonomous_mixing.decision_packet", "6")
 _FEEDBACK_PACKET_SCHEMA = VersionRef("autonomous_mixing.decision_packet", "7")
+_PARTIAL_PACKET_SCHEMA = VersionRef("autonomous_mixing.decision_packet", "8")
+
+
+def _packet_schema(situation: Situation, coverage: MaskingCoverageContext | None) -> VersionRef:
+    """@8 iff the coverage context selects the partial completion report (only with feedback criteria), else @7/@6."""
+    feedback = isinstance(situation.criteria, ExploratoryFeedbackCriteria)
+    if coverage is not None and coverage.partial_report is not None:
+        if not feedback:
+            raise ValueError("partial completion reporting needs explicit exploratory feedback criteria")
+        return _PARTIAL_PACKET_SCHEMA
+    return _FEEDBACK_PACKET_SCHEMA if feedback else PACKET_SCHEMA
+
+
 PROPOSAL_BASIS = "supplied_problem_candidate"  # ADR-045 policy A
 OBJECTIVE_BASIS = "approved_objective"  # ADR-046, only for a run with producer approvals
 EXPLORATORY_BASIS = "explicit_exploratory_run"  # ADR-052, only for a run with exploratory criteria
@@ -670,7 +690,12 @@ def project_decision_input(
     alias = _Aliases(bindings)
     capabilities = situation.capabilities
     objective_documents = _approved_objectives(situation, objectives, alias)
-    schema = _FEEDBACK_PACKET_SCHEMA if isinstance(situation.criteria, ExploratoryFeedbackCriteria) else PACKET_SCHEMA
+    schema = _packet_schema(situation, coverage)
+    partial = partial_completion_report(
+        situation.observations, coverage, track_alias=lambda t: alias(AliasKind.TRACK, t),
+        observation_alias=lambda o: alias(AliasKind.CURRENT_OBSERVATION, o.observation_id),
+        scope_document=lambda scope: _scope(scope, alias),
+    )  # fmt: skip
     document = {
         "schema": [schema.name, schema.version],
         "alias_strategy": [ALIAS_STRATEGY.name, ALIAS_STRATEGY.version],
@@ -723,6 +748,8 @@ def project_decision_input(
             "failed_candidate": "a rejected or uncertain candidate follows existing recovery and then stops; the last accepted state remains authoritative and restoration is claimed only when verified",
             "exhausted_execution_budget": "a decision may still review current evidence when its call budget remains, but no further change is executed after execution budgets are exhausted",
         }
+    if partial is not None:
+        document["partial_completion_report"] = partial
     payload = canonical_json(document)
     state, context = situation.state, situation.context
     binding = DecisionPacketBinding(call_key_of(situation), state.project_id, state.revision, context.context_id,
@@ -745,5 +772,4 @@ def build_decision_packet(
             f"the decision packet is {size} bytes, above the {limits.max_payload_bytes}-byte bound; nothing is "
             "truncated or summarized"
         )
-    schema = _FEEDBACK_PACKET_SCHEMA if isinstance(situation.criteria, ExploratoryFeedbackCriteria) else PACKET_SCHEMA
-    return DecisionPacket(schema, ALIAS_STRATEGY, payload, sha256_text(payload), binding)
+    return DecisionPacket(_packet_schema(situation, coverage), ALIAS_STRATEGY, payload, sha256_text(payload), binding)

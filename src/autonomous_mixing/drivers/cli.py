@@ -95,7 +95,7 @@ def _add_daw(sub) -> None:
     start._negative_number_matcher = re.compile(r"^-(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?$")
     start.add_argument("--config", required=True, help="the tool configuration (stores, FL journal, MIDI, roots)")
     start.add_argument(
-        "--run-config", required=True, help="the run configuration (schemas 1 to 4, ADR-043/046/051/052)"
+        "--run-config", required=True, help="the run configuration (schemas 1 to 6, ADR-043/046/051/052/058/060)"
     )
     start.add_argument("--run-id", required=True, help="a new run ID: 1-64 letters, digits, '-' or '_'")
     start.add_argument("--accept-current-fader", nargs=2, metavar=("NORMALIZED", "DB"),

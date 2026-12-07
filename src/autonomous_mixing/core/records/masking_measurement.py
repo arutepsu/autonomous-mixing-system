@@ -44,6 +44,19 @@ P1_PROFILE = VersionRef("p1.dist10_mono_pcm16_44100", "1")
 P1_FLOAT64_PROFILE = VersionRef("p1.dist10_pcm16_or_float64_rint_even_44100", "3")
 P1_EXACT_DUAL_MONO_PROFILE = VersionRef("p1.dist10_mono_pcm16_44100", "2")
 P1_EXPERIMENTAL_METHOD = VersionRef("p1.experimental_screen", "1")
+# Partial completion reporting (ADR-059, Proposed): supplemental counts over the ORIGINAL frozen experimental cells N
+# (``p1.experimental.support_cells@1``). Unknown cells stay unknown; the lower/upper values are combinatorial
+# completions of the experimental classification, never confidence, audibility or a balance target. Separate from
+# the three-entry diagnosis vocabulary in ``masking_diagnosis``.
+P1_PARTIAL_COMPLETION_REPORT = VersionRef("p1.experimental.partial_completion", "1")
+P1_PARTIAL_METRICS = (
+    (VersionRef("p1.experimental.partial.valid_support_cells", "1"), "cells"),
+    (VersionRef("p1.experimental.partial.unknown_support_cells", "1"), "cells"),
+    (VersionRef("p1.experimental.partial.known_robust_cells", "1"), "cells"),
+    (VersionRef("p1.experimental.partial.maximum_possible_robust_cells", "1"), "cells"),
+    (VersionRef("p1.experimental.partial.robust_fraction_lower", "1"), "fraction"),
+    (VersionRef("p1.experimental.partial.robust_fraction_upper", "1"), "fraction"),
+)
 P1_SAMPLE_RATE_HZ = 44100
 P1_CHANNEL_COUNT = 1
 P1_MODEL_BANDS = 21  # every band is kept descriptively in raw evidence

@@ -71,9 +71,11 @@ from autonomous_mixing.core.records.verification_evidence import MeasurementDefi
 SCHEMA = 1
 # run file: 2 adds objective_approvals (ADR-046); 3 also adds diagnosis_mode (ADR-051); 4 declares an exploratory run
 # (ADR-052): exploratory criteria and diagnosis_mode, and no objective approvals
-RUN_SCHEMAS = (1, 2, 3, 4, 5)  # schema 5 explicitly selects bounded exploratory feedback
+RUN_SCHEMAS = (1, 2, 3, 4, 5, 6)  # 5 selects bounded exploratory feedback; 6 adds partial masking reporting (ADR-060)
 SCREENED_MODE, HYPOTHESIS_MODE = "screened", "interaction_hypotheses"
 DIAGNOSIS_MODES = (SCREENED_MODE, HYPOTHESIS_MODE)  # ADR-051: closed; a run's recorded binding type is its mode
+# ADR-060: the one supplemental masking reporting selection (schema 6); recorded only as stored analysis definitions
+MASKING_REPORTING = "partial_completion_v1"
 TOOL_SCHEMAS = (1, 2)  # tool configuration: schema 2 adds the explicit daw_profile selection
 _RUN_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
@@ -482,6 +484,7 @@ class DawRunConfig:
     # ADR-046: producer-approved objectives (run-file schemas 2 and 3); empty for schema 1. Frozen by DawAgentRuntime.create.
     objective_approvals: tuple[ApprovedObjective, ...] = ()
     diagnosis_mode: str = SCREENED_MODE  # ADR-051: declared by run-file schema 3 only
+    masking_reporting: str | None = None  # ADR-060: MASKING_REPORTING exactly when declared by run-file schema 6
 
     def _request(self, run_id: RunId, tool: DawToolConfig, specification: VersionRef, diagnostics) -> RunRequest:
         run, session = self.run, self.session
@@ -520,14 +523,15 @@ class DawRunConfig:
 
 
 def load_run_config(path: Path, tool: DawToolConfig) -> DawRunConfig:
-    """Read, validate and decode a run file (schema 1 to 5) against the tool configuration ``tool``.
+    """Read, validate and decode a run file (schema 1 to 6) against the tool configuration ``tool``.
 
     Schemas 2 and 3 require the explicit ``objective_approvals`` list (ADR-046; it may be empty); schema 1 refuses that
     key. Schema 3 also requires ``diagnosis_mode`` (ADR-051); schemas 1 and 2 refuse it and stay screened. Schema 4
     (ADR-052) requires ``diagnosis_mode`` and the exact single-trial ExploratoryCriteria type. Schemas 1 to 3 refuse
     exploratory criteria. Schema 5 has the same envelope as schema 4 but requires the distinct
     ExploratoryFeedbackCriteria type, allowing technically retained feedback rounds within the budgets. Both take no
-    objective approvals: an exploratory run has no target to approve.
+    objective approvals: an exploratory run has no target to approve. Schema 6 (ADR-060) is schema 5 plus the required
+    ``masking_reporting`` key, exactly ``MASKING_REPORTING``; schemas 1 to 5 refuse that key by name.
 
     Raises ``ConfigError`` naming the key path; nothing is written and no device or provider is contacted.
     """
@@ -548,7 +552,11 @@ def load_run_config(path: Path, tool: DawToolConfig) -> DawRunConfig:
         raise ConfigError(f"objective_approvals: missing (required by schema {schema}; an empty list declares none)")
     if schema in (1, 2) and "diagnosis_mode" in raw_top:
         raise ConfigError(f"diagnosis_mode: not allowed in schema {schema}, which is always screened (use schema 3)")
-    if schema in (4, 5) and "objective_approvals" in raw_top:
+    if schema != 6 and "masking_reporting" in raw_top:
+        raise ConfigError(f"masking_reporting: not allowed in schema {schema} (requires schema 6)")
+    if schema == 6 and "masking_reporting" not in raw_top:
+        raise ConfigError(f"masking_reporting: missing (required by schema 6; must be {MASKING_REPORTING!r})")
+    if schema in (4, 5, 6) and "objective_approvals" in raw_top:
         raise ConfigError(
             f"objective_approvals: not allowed in schema {schema}: an exploratory run has no target to approve"
         )
@@ -558,11 +566,15 @@ def load_run_config(path: Path, tool: DawToolConfig) -> DawRunConfig:
         3: ("objective_approvals", "diagnosis_mode"),
         4: ("diagnosis_mode",),
         5: ("diagnosis_mode",),
+        6: ("diagnosis_mode", "masking_reporting"),
     }
     data = _envelope(raw_top, "", (*_TOP, *keys[schema]))
     mode = data.get("diagnosis_mode", SCREENED_MODE)
     if not isinstance(mode, str) or mode not in DIAGNOSIS_MODES:
         raise ConfigError(f"diagnosis_mode: must be one of {DIAGNOSIS_MODES}")
+    reporting = data.get("masking_reporting")
+    if schema == 6 and (type(reporting) is not str or reporting != MASKING_REPORTING):
+        raise ConfigError(f"masking_reporting: must be {MASKING_REPORTING!r}")
     approvals = ()
     if "objective_approvals" in data:
         approvals = _records(data["objective_approvals"], "objective_approvals", ApprovedObjective, nonempty=False)
@@ -575,11 +587,11 @@ def load_run_config(path: Path, tool: DawToolConfig) -> DawRunConfig:
 
     raw = _envelope(data["run"], "run", _RUN)
     run = {name: _record(raw[name], f"run.{name}", kind) for name, kind in _RUN_RECORDS.items()}
-    if schema == 5:
+    if schema in (5, 6):
         if type(run["criteria"]) is not ExploratoryFeedbackCriteria:
-            raise ConfigError("run.criteria: schema 5 requires ExploratoryFeedbackCriteria")
+            raise ConfigError(f"run.criteria: schema {schema} requires ExploratoryFeedbackCriteria")
     elif isinstance(run["criteria"], ExploratoryFeedbackCriteria):
-        raise ConfigError("run.criteria: ExploratoryFeedbackCriteria requires schema 5")
+        raise ConfigError("run.criteria: ExploratoryFeedbackCriteria requires schema 5 or 6")
     elif isinstance(run["criteria"], ExploratoryCriteria) is not (schema == 4) or (
         schema == 4 and type(run["criteria"]) is not ExploratoryCriteria
     ):
@@ -657,5 +669,5 @@ def load_run_config(path: Path, tool: DawToolConfig) -> DawRunConfig:
         path, run, tuple(definitions), tuple(measurements), session, preparation, frozenset(alignments), claude,
         _positive_int(limits["max_evidence_bytes"], "limits.max_evidence_bytes"),
         _positive_int(limits["max_audit_record_bytes"], "limits.max_audit_record_bytes"),
-        approvals, mode,
+        approvals, mode, reporting,
     )  # fmt: skip

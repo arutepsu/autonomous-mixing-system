@@ -149,6 +149,7 @@ class AnalysisEvidenceReference:
             "2",
             "3",
             "4",
+            "5",  # ADR-059 (Proposed): schema-3/4 payload plus a partial-completion block
         ):
             raise ValueError("unsupported analysis evidence schema")
         for value in (self.content_sha256, self.prepared_digest):

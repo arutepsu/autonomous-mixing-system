@@ -35,6 +35,13 @@ The count remains factual; other values are unavailable below minimum support or
 Schema 3 evidence records masker energy, baseline identities, policy/noise digests, fixed cells and current flags.
 Actual masker/target artifact IDs distinguish every calculation/evidence group, even for the same track/time.
 All legacy raw/qualified IDs retain their meanings; no positive diagnosis is generated here.
+
+Explicit ``p1.experimental.partial.*@1`` measurements (ADR-059, Proposed) report a partial completion of the same
+frozen classification: valid, unknown and known-robust counts, the maximum possible robust count and the fraction range
+over the ORIGINAL N, computed from the same clips, flags and margins (``partial_masking``). Only an evidence group that
+backs one of them is written as schema 5: the schema-3/4 payload plus a ``partial`` block, which verification
+recomputes from the stored arrays and the pinned noise/quiet references. That checks internal consistency, not
+authenticity; no waveform is reanalysed. Legacy-only requests keep their schema and bytes.
 """
 
 import hashlib
@@ -59,6 +66,7 @@ from autonomous_mixing.adapters.dsp_analysis.masking_preparation import (
     single_member,
     write_content_addressed,
 )
+from autonomous_mixing.adapters.dsp_analysis.partial_masking import PartialCompletion, classify_partial
 from autonomous_mixing.adapters.dsp_analysis.thresholds import DIST10_LONG_QTHR_44100
 from autonomous_mixing.adapters.dsp_analysis.wav_input import Dist10Pcm16Clip, Dist10ReadError, read_dist10_member
 from autonomous_mixing.core.ports.analysis import validate_analysis_response
@@ -72,7 +80,11 @@ from autonomous_mixing.core.records.masking_measurement import (
     P1_EXACT_DUAL_MONO_PROFILE,
     P1_FLOAT64_PROFILE,
     P1_MODEL_BANDS,
+    P1_PARTIAL_COMPLETION_REPORT,
+    P1_PARTIAL_METRICS,
     P1_PROFILE,
+    ExperimentalMaskingPolicy,
+    ExperimentalSupport,
     MaskingMeasurementPlan,
     MaskingPair,
     PreparedSupport,
@@ -128,6 +140,12 @@ EXPERIMENTAL_METRICS = {
     EXPERIMENTAL_ROBUST_EXCEEDANCE_CELLS: "cells",
     EXPERIMENTAL_LONGEST_ROBUST_RUN_SECONDS: "s",
 }
+# Supplemental partial-completion catalogue (ADR-059, Proposed): separate from EXPERIMENTAL_METRICS and from the
+# diagnosis vocabulary; requested explicitly and never routed through ``summarize``.
+PARTIAL_METRICS = dict(P1_PARTIAL_METRICS)
+(PARTIAL_VALID_CELLS, PARTIAL_UNKNOWN_CELLS, PARTIAL_KNOWN_ROBUST_CELLS, PARTIAL_MAXIMUM_ROBUST_CELLS,
+ PARTIAL_FRACTION_LOWER, PARTIAL_FRACTION_UPPER) = (metric for metric, _ in P1_PARTIAL_METRICS)  # fmt: skip
+PARTIAL_NO_SUPPORT_REASON = "experimental fixed support has no cells: the completion fraction is undefined"
 # Qualified catalogue (spec section 5): defined over S0, which needs an approved policy. Always Unavailable in R1.
 QUALIFIED_METRICS = {
     _ref("p1.support_cells"): "cells",
@@ -184,7 +202,12 @@ def _label(definition: MeasurementDefinition) -> str:
 
 
 def _unit(metric: VersionRef) -> str | None:
-    return RAW_METRICS.get(metric) or QUALIFIED_METRICS.get(metric) or EXPERIMENTAL_METRICS.get(metric)
+    return (
+        RAW_METRICS.get(metric)
+        or QUALIFIED_METRICS.get(metric)
+        or EXPERIMENTAL_METRICS.get(metric)
+        or PARTIAL_METRICS.get(metric)
+    )
 
 
 def directional_cells(masker: ClipBandAnalysis, target: ClipBandAnalysis, support: PreparedSupport,
@@ -325,6 +348,72 @@ def _experimental_values(masker, target, fixed, policy, noise, quiet):
     return result, audit
 
 
+def _partial_completion(masker, target, fixed, policy, noise, quiet) -> PartialCompletion:
+    """Classify the exact frozen cells with the same predicates and margins as ``_experimental_values``."""
+    cells = fixed.cells
+    flags = experimental_cell_flags(masker, target, cells, policy, noise, quiet)
+    rows = np.array([k for k, _ in cells], dtype=int)
+    bands = np.array([b for _, b in cells], dtype=int)
+    values = directional_masking_margin_db(masker.thm, target.en).margin_db[rows, bands]
+    return classify_partial(flags, values, policy.margin_deadband_db)
+
+
+def _partial_result(metric: VersionRef, completion: PartialCompletion) -> MeasuredScalar | Unavailable:
+    counts = {
+        PARTIAL_VALID_CELLS: completion.valid,
+        PARTIAL_UNKNOWN_CELLS: completion.unknown,
+        PARTIAL_KNOWN_ROBUST_CELLS: completion.known_robust,
+        PARTIAL_MAXIMUM_ROBUST_CELLS: completion.maximum_possible_robust,
+    }
+    if metric in counts:
+        return MeasuredScalar(float(counts[metric]), "cells")
+    fractions = {PARTIAL_FRACTION_LOWER: completion.fraction_lower, PARTIAL_FRACTION_UPPER: completion.fraction_upper}
+    if metric not in fractions:
+        raise ValueError(f"unknown partial metric {metric}")
+    value = fractions[metric]
+    return Unavailable(PARTIAL_NO_SUPPORT_REASON) if value is None else MeasuredScalar(value, "fraction")
+
+
+def _partial_block(completion: PartialCompletion, fixed: ExperimentalSupport,
+                   policy: ExperimentalMaskingPolicy) -> dict:  # fmt: skip
+    """The schema-5 ``partial`` evidence block; ``cell_class`` is aligned with ``experimental.cells``."""
+    return {
+        "report": [P1_PARTIAL_COMPLETION_REPORT.name, P1_PARTIAL_COMPLETION_REPORT.version],
+        "support_digest": fixed.digest,
+        "policy_digest": policy.digest,
+        "cell_count": completion.cell_count,
+        "cell_class": list(completion.cell_classes),
+        "unknown_predicates_overlapping": dict(completion.unknown_predicates),
+        "valid": completion.valid,
+        "unknown": completion.unknown,
+        "known_robust": completion.known_robust,
+        "maximum_possible_robust": completion.maximum_possible_robust,
+        "fraction_lower": completion.fraction_lower,
+        "fraction_upper": completion.fraction_upper,
+    }
+
+
+@dataclass(frozen=True, eq=False)
+class _StoredClip:
+    """Persisted full-clip arrays of one schema-5 evidence role, shaped for ``experimental_cell_flags``."""
+
+    en: np.ndarray
+    thm: np.ndarray
+    nonzero_samples: np.ndarray
+
+
+def _stored_grid(values: object, name: str) -> np.ndarray:
+    try:
+        grid = np.array(values, dtype=np.float64)
+    except (OverflowError, TypeError, ValueError) as error:  # e.g. an integer beyond binary64 range, ragged rows
+        raise ValueError(f"stored {name} is not a finite numeric grid") from error
+    if not np.isfinite(grid).all():
+        raise ValueError(f"stored {name} is not a finite numeric grid")
+    if grid.ndim != 2 or grid.shape[1] != P1_MODEL_BANDS:
+        raise ValueError(f"stored {name} has malformed geometry")
+    return grid
+
+
 def _job_key(job: _Job) -> tuple[MaskingPair, TimeRange, ArtifactId, ArtifactId]:
     return (job.support.pair, job.support.time_range, job.masker.artifact_id, job.target.artifact_id)
 
@@ -427,13 +516,28 @@ class DirectionalMaskingAnalyzer:
                         self._noise,
                         self._q,
                     )
+        partials = {}
+        for job in jobs:
+            key = _job_key(job)
+            if job.definition.selector.metric in PARTIAL_METRICS and key not in partials:
+                partials[key] = _partial_completion(
+                    clips[job.masker.artifact_id][1],
+                    clips[job.target.artifact_id][1],
+                    plan.prepared.experimental_support(job.support.pair, job.support.time_range),
+                    plan.prepared.experimental_policy,
+                    self._noise,
+                    self._q,
+                )
         observations = []
         for job in jobs:
             cells = directions[_job_key(job)]
             metric = job.definition.selector.metric
-            result = (
-                experiments[_job_key(job)][0][metric] if metric in EXPERIMENTAL_METRICS else summarize(metric, cells)
-            )
+            if metric in PARTIAL_METRICS:
+                result = _partial_result(metric, partials[_job_key(job)])
+            elif metric in EXPERIMENTAL_METRICS:
+                result = experiments[_job_key(job)][0][metric]
+            else:
+                result = summarize(metric, cells)
             observations.append(Observation(
                 self._fresh_id(), job.definition.selector.metric, (job.masker.artifact_id, job.target.artifact_id),
                 job.definition.selector.scope, result,
@@ -444,8 +548,16 @@ class DirectionalMaskingAnalyzer:
         for key, cells in directions.items():
             members = [(job, obs) for job, obs in zip(jobs, observations, strict=True)
                        if _job_key(job) == key]  # fmt: skip
+            partial = None
+            if key in partials:
+                job = members[0][0]
+                partial = _partial_block(
+                    partials[key],
+                    plan.prepared.experimental_support(job.support.pair, job.support.time_range),
+                    plan.prepared.experimental_policy,
+                )
             payload = self._evidence_payload(
-                plan, members, cells, clips, reading, experiments[key][1] if key in experiments else None
+                plan, members, cells, clips, reading, experiments[key][1] if key in experiments else None, partial
             )
             if len(payload) > self._max_evidence:
                 return PortFailure(PortFailureCode.UNAVAILABLE,
@@ -462,7 +574,9 @@ class DirectionalMaskingAnalyzer:
                 obs.observation_id,
                 VersionRef(
                     EVIDENCE_SCHEMA,
-                    "4"
+                    "5"
+                    if _job_key(job) in partials
+                    else "4"
                     if plan.prepared.profile == P1_FLOAT64_PROFILE
                     else "3"
                     if plan.prepared.experimental_policy is not None
@@ -473,7 +587,7 @@ class DirectionalMaskingAnalyzer:
                 written[obs.observation_id],
                 plan.prepared_digest,
             )
-            for obs in observations
+            for job, obs in zip(jobs, observations, strict=True)
         )
         response = AnalysisResponse(response.observations, references)
         try:
@@ -490,7 +604,7 @@ class DirectionalMaskingAnalyzer:
         p1 = {o.observation_id for o in response.observations if o.analyzer == ANALYZER}
         if p1 != {r.observation_id for r in response.evidence}:
             raise ValueError("P1 evidence associations are missing or extraneous")
-        cache = {}
+        cache, recomputed = {}, {}
         try:
             for ref in response.evidence:
                 obs = by_id[ref.observation_id]
@@ -519,6 +633,13 @@ class DirectionalMaskingAnalyzer:
                 doc = cache[ref.content_sha256]
                 if (doc["schema"], str(doc["schema_version"])) != (ref.schema.name, ref.schema.version):
                     raise ValueError("evidence schema differs")
+                schema_five = ref.schema.version == "5"
+                if obs.metric in PARTIAL_METRICS and not schema_five:
+                    raise ValueError("partial metric requires schema-five evidence")
+                if "partial" in doc and not schema_five:
+                    raise ValueError("only schema-five evidence carries a partial block")
+                if schema_five and ("partial" not in doc or plan.prepared.experimental_policy is None):
+                    raise ValueError("schema-five evidence requires a partial block and an experimental policy")
                 if doc["prepared_digest"] != ref.prepared_digest or doc["specification"] != [
                     obs.analysis_spec.name,
                     obs.analysis_spec.version,
@@ -547,8 +668,8 @@ class DirectionalMaskingAnalyzer:
                 if doc["profile"] != [plan.prepared.profile.name, plan.prepared.profile.version]:
                     raise ValueError("evidence input profile differs")
                 if plan.prepared.profile == P1_FLOAT64_PROFILE:
-                    if ref.schema.version != "4":
-                        raise ValueError("float ingress requires schema-four evidence")
+                    if ref.schema.version not in ("4", "5"):
+                        raise ValueError("float ingress requires schema-four or schema-five evidence")
                     transforms = {
                         "PCM_16": "pcm16_counts_identity@1",
                         "DOUBLE": "float64_to_pcm16_rint_even_saturate_no_dither@1",
@@ -594,6 +715,14 @@ class DirectionalMaskingAnalyzer:
                     }
                     if any(audit[key] != value for key, value in expected.items()):
                         raise ValueError("experimental evidence policy/support/noise/baseline differs from manifest")
+                    if schema_five:
+                        if ref.content_sha256 not in recomputed:
+                            recomputed[ref.content_sha256] = self._recomputed_partial(
+                                doc, fixed, plan.prepared.experimental_policy
+                            )
+                        completion = recomputed[ref.content_sha256]
+                        if obs.metric in PARTIAL_METRICS and obs.result != _partial_result(obs.metric, completion):
+                            raise ValueError("partial observation differs from recomputation")
                 if state is not None:
                     for item, artifact_id in zip(sources, obs.artifact_ids, strict=True):
                         artifact = state.audio.artifact_for(artifact_id)
@@ -601,6 +730,45 @@ class DirectionalMaskingAnalyzer:
                             raise ValueError("evidence source hash differs")
         except (OSError, ValueError, KeyError, TypeError, PreparationStoreError) as error:
             raise ValueError(f"analysis evidence cannot be verified: {error}") from error
+
+    def _recomputed_partial(self, doc: dict, fixed: ExperimentalSupport,
+                            policy: ExperimentalMaskingPolicy) -> PartialCompletion:  # fmt: skip
+        """Recompute flags, margins and the partial block from stored arrays and the pinned noise/quiet references.
+
+        Internal consistency of the stored file only, not authenticity: no audio is read or reanalysed.
+        """
+        block = doc["partial"]
+        if not isinstance(block, dict):
+            raise ValueError("schema-five partial block must be an object")
+        if block.get("report") != [P1_PARTIAL_COMPLETION_REPORT.name, P1_PARTIAL_COMPLETION_REPORT.version]:
+            raise ValueError("unsupported partial report identity")
+        threshold = _stored_grid(doc["masker_threshold"], "masker threshold")
+        masker_energy = _stored_grid(doc["masker_energy"], "masker energy")
+        target_energy = _stored_grid(doc["target_energy"], "target energy")
+        counts = []
+        for role in ("masker", "target"):
+            values = np.array(doc["calls"][f"{role}_nonzero_samples"])
+            if values.shape != (threshold.shape[0],) or values.dtype.kind != "i":
+                raise ValueError(f"stored {role} nonzero-sample counts have malformed geometry")
+            counts.append(values)
+        if masker_energy.shape != threshold.shape or target_energy.shape != threshold.shape:
+            raise ValueError("stored grids have different geometry")
+        if any(not 0 <= k < threshold.shape[0] for k, _ in fixed.cells):
+            raise ValueError("frozen cells lie outside the stored grids")
+        masker = _StoredClip(masker_energy, threshold, counts[0])
+        target = _StoredClip(target_energy, threshold, counts[1])  # the target threshold is not used by the flags
+        flags = experimental_cell_flags(masker, target, fixed.cells, policy, self._noise, self._q)
+        if {key: value.tolist() for key, value in flags.items()} != doc["experimental"]["current_flags"]:
+            raise ValueError("stored current flags differ from recomputation")
+        margin = directional_masking_margin_db(threshold, target_energy).margin_db
+        if _grid(margin) != doc["margin_db"]:
+            raise ValueError("stored margins differ from recomputation")
+        rows = np.array([k for k, _ in fixed.cells], dtype=int)
+        bands = np.array([b for _, b in fixed.cells], dtype=int)
+        completion = classify_partial(flags, margin[rows, bands], policy.margin_deadband_db)
+        if block != _partial_block(completion, fixed, policy):
+            raise ValueError("partial completion differs from recomputation")
+        return completion
 
     def _verified_plan(self, request: AnalysisRequest) -> MaskingMeasurementPlan:
         plan = self._plans.get(request.specification.ref)
@@ -630,7 +798,9 @@ class DirectionalMaskingAnalyzer:
                 reason = "metric is not in the P1 catalogue"
             elif definition.unit != _unit(definition.selector.metric):
                 reason = f"unit {definition.unit!r} is not {_unit(definition.selector.metric)!r}"
-            elif definition.selector.metric in EXPERIMENTAL_METRICS and plan.prepared.experimental_policy is None:
+            elif (
+                definition.selector.metric in EXPERIMENTAL_METRICS or definition.selector.metric in PARTIAL_METRICS
+            ) and plan.prepared.experimental_policy is None:
                 reason = "experimental metric requires an explicit experimental policy"
             elif plan.prepared.profile == P1_PROFILE and any(s.channel_count != 1 for s in definition.sources):
                 reason = "unsupported_channel_count: legacy profile requires mono source metadata"
@@ -685,7 +855,7 @@ class DirectionalMaskingAnalyzer:
         return observation_id
 
     def _evidence_payload(self, plan: MaskingMeasurementPlan, members, cells: DirectionalCells, clips,
-                          reading: ClockReading, experimental=None) -> bytes:  # fmt: skip
+                          reading: ClockReading, experimental=None, partial=None) -> bytes:  # fmt: skip
         job = members[0][0]
         support = job.support
         masker_clip, masker = clips[job.masker.artifact_id]
@@ -753,4 +923,7 @@ class DirectionalMaskingAnalyzer:
             payload["analysis_profile"] = [P1_PROFILE.name, P1_PROFILE.version]
         if plan.prepared.profile == P1_FLOAT64_PROFILE:
             payload["schema_version"] = 4
+        if partial is not None:
+            payload["schema_version"] = 5
+            payload["partial"] = partial
         return _canonical(payload)
