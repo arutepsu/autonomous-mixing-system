@@ -23,7 +23,7 @@ from autonomous_mixing.core.records.analysis import AnalysisRequest, AnalysisRes
 from autonomous_mixing.core.records.budgets import BudgetOperation
 from autonomous_mixing.core.records.coordinator_progress import RuntimeProgress, Stop
 from autonomous_mixing.core.records.coordinator_runtime import DiagnosisRequest
-from autonomous_mixing.core.records.diagnosis import DiagnosisReport, ProblemFamily
+from autonomous_mixing.core.records.diagnosis import DiagnosisCoverageStatus, DiagnosisReport, ProblemFamily
 from autonomous_mixing.core.records.identifiers import ArtifactId, ConditionId
 from autonomous_mixing.core.records.integrity import (
     ArtifactRootBinding,
@@ -38,6 +38,7 @@ from autonomous_mixing.core.records.masking_diagnosis import (
 )
 from autonomous_mixing.core.records.observation import Observation
 from autonomous_mixing.core.records.project import ProjectState
+from autonomous_mixing.core.records.provider_run import OfflineAgentBinding
 from autonomous_mixing.core.records.results import PortFailure, Success
 from autonomous_mixing.core.records.run_trace import OperationKind
 from autonomous_mixing.core.records.termination import TerminationReason
@@ -184,10 +185,13 @@ def analyze(
         if progress.request.provider_binding is not None:
             required = {o.observation_id for o in result.value.observations if o.metric.name.startswith("p1.")}
             refs = {r.observation_id: r for r in result.value.evidence}
-            policy = measurement_policy_of(progress.request.provider_binding.diagnosis_policy)
-            digest = policy.measurement_plan.prepared_digest
-            if not required <= set(refs) or any(refs[i].prepared_digest != digest for i in required):
-                raise ValueError("provider P1 observations require their exact persisted plan/evidence associations")
+            if required:
+                policy = measurement_policy_of(progress.request.provider_binding.diagnosis_policy)
+                digest = policy.measurement_plan.prepared_digest
+                if not required <= set(refs) or any(refs[i].prepared_digest != digest for i in required):
+                    raise ValueError(
+                        "provider P1 observations require their exact persisted plan/evidence associations"
+                    )
     except ValueError as error:
         progress, stop = observed(
             progress,
@@ -266,19 +270,28 @@ def diagnose(
         require_instance(result, Success, "diagnosis result")
         validate_diagnosis_response(diagnosis_request, result.value)
         if progress.request.provider_binding is not None:
-            policy = progress.request.provider_binding.diagnosis_policy
-            rows = [r for r in result.value.coverage if r.family is ProblemFamily.MASKING]
-            jobs = measurement_policy_of(policy).jobs  # scopes of the source jobs, but the policy's own (outer) method
-            if (
-                len(rows) != len(jobs)
-                or {r.scope for r in rows} != {j.measurements[0].selector.scope for j in jobs}
-                or any(r.method != policy.method for r in rows)
-            ):
-                raise ValueError("provider diagnosis does not use its frozen experimental policy/scopes")
-            if isinstance(policy, ExperimentalMaskingHypothesisPolicy) and any(
-                r.method is not None for r in result.value.coverage if r.family is not ProblemFamily.MASKING
-            ):  # ADR-050/051: only the frozen rule's own method is validated beside a hypothesis
-                raise ValueError("a hypothesis run's diagnosis may report only its own method")
+            if type(progress.request.provider_binding) is OfflineAgentBinding:
+                if result.value.candidates or any(
+                    row.method is not None or row.status is not DiagnosisCoverageStatus.UNAVAILABLE
+                    for row in result.value.coverage
+                ):
+                    raise ValueError("descriptive-only offline run cannot assert a fault diagnosis")
+            else:
+                policy = progress.request.provider_binding.diagnosis_policy
+                rows = [r for r in result.value.coverage if r.family is ProblemFamily.MASKING]
+                jobs = measurement_policy_of(
+                    policy
+                ).jobs  # scopes of the source jobs, but the policy's own (outer) method
+                if (
+                    len(rows) != len(jobs)
+                    or {r.scope for r in rows} != {j.measurements[0].selector.scope for j in jobs}
+                    or any(r.method != policy.method for r in rows)
+                ):
+                    raise ValueError("provider diagnosis does not use its frozen experimental policy/scopes")
+                if isinstance(policy, ExperimentalMaskingHypothesisPolicy) and any(
+                    r.method is not None for r in result.value.coverage if r.family is not ProblemFamily.MASKING
+                ):  # ADR-050/051: only the frozen rule's own method is validated beside a hypothesis
+                    raise ValueError("a hypothesis run's diagnosis may report only its own method")
     except ValueError as error:
         progress, stop = observed(
             progress,

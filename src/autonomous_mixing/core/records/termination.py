@@ -48,3 +48,4 @@ class TerminationReason(Enum):
     EXPLORATORY_CANDIDATE_RETAINED = "exploratory_candidate_retained"
     EXPLORATORY_CANDIDATE_REJECTED = "exploratory_candidate_rejected"
     EXPLORATORY_GAIN_UNCHANGED = "exploratory_gain_unchanged"
+    EXPLORATORY_EQ_UNCHANGED = "exploratory_eq_unchanged"

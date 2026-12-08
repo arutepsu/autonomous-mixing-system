@@ -529,3 +529,65 @@ Exposure until E2c, and the staging boundaries that close it (added 7 December 2
 3. `derive_candidate_project_state` raises `ValueError` for a previous state carrying EQ instead of dropping it.
 
 Failing-first: the seven new regressions failed before the checks (preflight returned `MetadataReady`, the processor rendered, derivation returned a state without EQ). EQ records stay constructible and serializable; legacy gain execution is unchanged (a gain-only plan still renders, and the existing preflight, processor and transition tests pass). The two `PreflightCode` enum pins list the new value. No admission, rendering, packet, analyzer or runtime integration was added in E2b.
+
+
+### E2c - Offline EQ execution (7 December 2026; uncommitted for review)
+
+This supersedes E2b's execution limitations and temporary refusals above. E2d/E2e/E2f are not started. Action now accepts gain or bell EQ; the existing offline coordinator can execute either with scripted decisions. No native EQ or provider-backed offline EQ run is claimed.
+
+Implemented responsibilities:
+- Independent EQ permissions/capability intersections; protected tracks, inclusive bounds and no clamping/minimum step.
+- Preflight carries the complete target bell/gain chain, requires the EQ rule for requested or retained slots, and checks Nyquist.
+- Processor: immutable input -> one bell -> absolute gain -> current linear stem sum. Newly filtered target outputs cite gain_eq_mix_processor@1; gain-only target calculations keep @1 and the unchanged numerical path.
+- Derivation/reference checks preserve gain on EQ actions and all EQ on gain actions, replace/clear one slot, preserve non-target state/audio and refuse inconsistent candidates.
+- Feedback handles exact unchanged slots without another attempt/render, including after the attempt budget is exhausted. Existing no-change, abstention, budgets, candidate verification and recovery remain in use.
+- Objective direction rules refuse EQ. Native DAW admission/gate/coordinates/records/derivation/serialization explicitly remain gain-only. The new durable refusal codes and EQ no-op termination are additive; old enum ordering remains a prefix.
+- Existing provider packets refuse EQ capability/state/history until E2d, rather than hide a capability or serialize a bell as fader gain. Prompt and response versions are unchanged; response.py is untouched.
+
+Evidence:
+- New tests: test_eq_execution.py, test_eq_loop.py, test_eq_offline_loop.py and test_eq_boundaries.py (50 cases total).
+- Initial execution tests: 22 failed, 1 control passed before implementation (Action refused EQ, renderer staging refusal, lost-state derivation). After the numerical/state implementation all 23 passed.
+- Initial loop fixture used the wrong renderer field name; corrected that fixture before assessing missing behavior. Then 11 loop cases failed on gain-only coordinator dispatch, with 1 budget control passing. These failures preceded the coordinator changes.
+- Complete new test set: 50 passed. These include real synthetic WAV rendering and fresh level analysis; rejection, uncertain/render failure, source immutability and closing/reopening a real SQLite trace. This is persisted-trace reconstruction, not resumed provider-backed offline execution.
+- Focused integration plus architecture: 1150 passed. A first broader focused pass exposed a missing SetTrackGain import in the changed DAW suspension check; fixed it. Other failures were explicit enum/architecture inventories or E2b staging tests now replaced by support; legacy byte pins were retained.
+- Six deliberately broken temporary source copies were caught: omit the EQ kernel, lose slots on a gain change, ignore EQ permission bounds, ignore unchanged EQ, drop target EQ from the render plan, and hide EQ from the old provider interface. Two initial multiline anchors needed newline normalization for CRLF; only temporary copies were involved, and all six final probes were caught.
+- Broad consumer check (99 modules plus architecture): 5241 passed, 4 skipped, 1 outdated termination-count/group baseline failed. Source/test hashes matched at start and end. Updated that test to include the new EQ no-op outcome; no product code changed afterwards. Final affected follow-up: 434 passed. Ruff check/format and git diff --check pass. This is targeted validation, not the full suite. Original output, hashes, retrospective staged-check notes and review-summary.json are retained under study evaluation/eq-e2c-software-review-v001.
+
+Deviations and limits:
+- Retain the existing validate_gain_execution public name and private candidate-check name for compatibility; their track-operation validation now covers EQ too. No coordinator_runtime field or record extension was needed: the existing RunRenderRequest already carries the complete plan and before-state artifact references.
+- Normalized BellEqSetting is exposed through SetTrackBellEq.setting; inclusive membership through BellEqBounds.contains. These add no stored fields or codec defaults.
+- Native/proposal refusal handling is included now because widening Action without it would expose old consumers. The future response/parser expansion is not implemented early.
+- No perceptual, resonance-detection or musical-performance claim. Spectral measurements are not wired into the loop until E2e. No full suite, study audio, provider, MIDI, installation, private-reference access or commit.
+
+
+### E2d implementation clarification (7 December 2026)
+
+The stored ProcessingSpec.eq_rule selects packet 9 / response 5, rather than renderer support plus EQ permissions. This keeps the gain-only comparator on the same interface while permissions determine actual controls. An EQ-only prompt 8 changes the three gain-only wording passages; prompt 7 and legacy request bytes remain unchanged. This supersedes the earlier selection wording in section 5.
+
+E2d implements request projection, operation-specific schema/parser, current slot and history, immutable context recovery from stored RunRequest, and exact exchange replay/provenance checks. Full provider-backed offline runtime restart remains E2f; spectral observation wiring remains E2e. No new run-file option, record field, musical threshold or native EQ support is added.
+
+E2d final verification: 341 passed on the final source/test tree; hashes identical at start and end. The new E2d tests contribute 32 cases. Lint, formatting and whitespace checks pass; no full suite or live operation. Work remains uncommitted for review.
+
+
+### E2e implementation status (7 December 2026, uncommitted)
+
+Implemented FileBandSpectrumAnalyzer, spectral_range_level_db@1 / relative_band_level_db@1, the 27-job band_spectrum_definitions helper and tested real-WAV routing through the unchanged AnalysisRouter. Narrow private file-analyzer hooks reuse batch validation, capture, frame bounds, clock and identity semantics. Legacy level observation encodings remain pinned. Spectra are calculated once per artifact/frame window per call; no cache survives a call. SciPy import is lazy on actual spectral estimation so the existing level-only startup test remains unchanged. Numerical spectrum/filter algorithms are unchanged.
+
+Section 4.2 Nyquist clarification: a frequency scope above the source Nyquist cannot be represented as a valid core Observation, even when unavailable. The analyzer therefore refuses that job before reading files; a valid lower-band request whose full denominator grid cannot be estimated returns Unavailable. No core contract or denominator is relaxed. ADR-064 records this deviation. Runtime composition remains E2f; this does not introduce a detector or study result.
+
+E2e final verification: 24 new tests; 546 passed in the combined final selected suite, source/test hashes unchanged throughout. Three verified-copy faults caught; lint, format and whitespace checks clean. No full suite, study audio or live operation. Retained evidence is in evaluation/eq-e2e-software-review-v001 under the existing development study. Uncommitted for review; E2f is not started.
+
+
+### E2f implementation status (7 December 2026, uncommitted)
+
+Implemented the typed OfflineAgentRuntime library entry point. It composes existing audited decisions, the level/band analyzer router, immutable-source renderer, integrity inspection, budgets, verification, acceptance and recovery. No CLI or live operation. request.json and existing SQLite stores freeze the exact request and evidence. Only provider transport, clock and identities are injected.
+
+Necessary design addition: OfflineAgentBinding is a new registered subtype, with explicit null diagnosis policy and canonical local settings. Existing bindings demand an experimental masking policy, so reusing one would require dummy masking preparation or falsely describe the run. The offline source reports every family UNAVAILABLE/no method/no candidates; this is not an all-clear. Core checks retain that meaning and existing P1 checks remain active whenever actual P1 observations are present. The old provider records and optional-field allowlist are unchanged. DAW status handles absent diagnosis references; native runtime ownership is unchanged.
+
+Reopen validates exact stored request/context and audit/proof consistency for inspection, without constructing provider transport or receiving credentials. It does not resume an interrupted offline run, matching existing coordinator semantics. All reopened instances refuse start, including prepared stores. Existing feedback/admission behavior is kept, including follow-up after a rejected proposal. ADR-065 records these decisions and limits.
+
+
+E2f final verification (7 December 2026): the single full suite passed 9101 tests, skipped 5, with no failures in 557.26 s. All source/test Python hashes are identical at start/end. Four skips are platform-specific; the fifth is the pre-existing wrong-specification shape refused by core. The 23 new runtime tests, focused 343-test run, three caught faults, lint/format (373 files), whitespace checks and unchanged dependency files form the engineering evidence. Documentation only was appended during/after the full run. Retained outputs and review summary are in evaluation/eq-e2f-software-review-v001 under the existing development study. E2c through E2f remain uncommitted for review; no live provider, MIDI, study audio, installation or commit.
+
+
+E3 drafting update (7 December 2026): the concrete protocol is now a draft at protocols/eq-study-v001/protocol.md under the consolidated study, SHA-256 10beb9cdd24fc7730cdb69af1ba64905e8cddaed019aa664242b20025c802864; not frozen and no variants/calls prepared. It proposes 30 agent runs / at most 90 calls, explicit common headroom provisioning and scoring/presentation conventions. Owner review and a frozen preparation/RNG addendum precede injections. Packet-9 inherited gain-only glossary wording was corrected tests-first while drafting; 139 affected tests pass, legacy byte pins unchanged. The full-suite result above predates this wording-only change.

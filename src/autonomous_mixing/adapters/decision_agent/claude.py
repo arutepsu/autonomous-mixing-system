@@ -10,10 +10,14 @@ import hashlib
 import json
 
 from autonomous_mixing.adapters.decision_agent.config import ClaudeConfig
-from autonomous_mixing.adapters.decision_agent.prompt import PROMPT, ClaudeRequestTooLarge, build_claude_request
+from autonomous_mixing.adapters.decision_agent.equalization import EqInterfaceContext
+from autonomous_mixing.adapters.decision_agent.prompt import (
+    ClaudeRequestTooLarge,
+    build_claude_request,
+    interface_versions,
+)
 from autonomous_mixing.adapters.decision_agent.request import DecisionPacketTooLarge
 from autonomous_mixing.adapters.decision_agent.response import (
-    RESPONSE_SCHEMA,
     ResponseLimits,
     parse_decision_response,
 )
@@ -143,11 +147,15 @@ class ClaudeDecisionMaker:
         identities: IdentitySource,
         clock: RunClock,
         coverage=None,
+        eq_context=None,
     ):
         """``coverage`` is the run's frozen diagnosis policy context (ADR-048); without it a situation holding rows of
         that rule is refused while the request is built, before any provider call."""
         if not isinstance(config, ClaudeConfig) or transport.config != config:
             raise ValueError("transport and decision maker configuration must agree")
+        if eq_context is not None and not isinstance(eq_context, EqInterfaceContext):
+            raise ValueError("EQ context must be a frozen EqInterfaceContext")
+        self.eq_context = eq_context
         self.config, self.transport, self.audit = config, transport, audit
         self.identities, self.clock, self.coverage = identities, clock, coverage
 
@@ -163,12 +171,13 @@ class ClaudeDecisionMaker:
             if record.request.call != call:
                 return _failure("audit answered another call")
             versions = (record.request.prompt, record.request.response_schema)
-            if versions != (PROMPT, RESPONSE_SCHEMA):
+            expected_versions = interface_versions(self.eq_context)
+            if versions != expected_versions:
                 # A stored exchange stays readable under its own labels; it is never replayed or revalidated here.
                 raise ValueError(
                     f"recorded exchange uses prompt {versions[0].name}@{versions[0].version} and response schema "
-                    f"{versions[1].name}@{versions[1].version}; this adapter implements {PROMPT.name}@{PROMPT.version} "
-                    f"and {RESPONSE_SCHEMA.name}@{RESPONSE_SCHEMA.version} and does not revalidate it"
+                    f"{versions[1].name}@{versions[1].version}; this adapter implements {expected_versions[0].name}@{expected_versions[0].version} "
+                    f"and {expected_versions[1].name}@{expected_versions[1].version} and does not revalidate it"
                 )
             expected = build_claude_request(
                 situation,
@@ -177,6 +186,7 @@ class ClaudeDecisionMaker:
                 requested_at=record.request.requested_at,
                 objectives=objectives,
                 coverage=self.coverage,
+                eq_context=self.eq_context,
             )
             if expected != record.request:
                 raise ValueError("decision call conflict: situation or configuration changed")
@@ -198,6 +208,7 @@ class ClaudeDecisionMaker:
                 requested_at=start.utc,
                 objectives=objectives,
                 coverage=self.coverage,
+                eq_context=self.eq_context,
             )
         except (DecisionPacketTooLarge, ClaudeRequestTooLarge) as error:
             # Construction failures are local input/size failures; no provider request occurred.
@@ -242,6 +253,7 @@ class ClaudeDecisionMaker:
                 limits=ResponseLimits(self.config.max_response_bytes),
                 objectives=objectives,
                 coverage=self.coverage,
+                eq_context=self.eq_context,
             )
         if isinstance(outcome, Success):
             kind, decision, failure = ExchangeCompletion.VALID_DECISION, outcome.value.decision, None

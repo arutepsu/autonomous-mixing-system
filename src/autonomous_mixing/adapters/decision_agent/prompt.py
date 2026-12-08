@@ -10,7 +10,12 @@ import json
 
 from autonomous_mixing.adapters.decision_agent.config import ClaudeConfig
 from autonomous_mixing.adapters.decision_agent.request import PacketLimits, build_decision_packet
-from autonomous_mixing.adapters.decision_agent.response import RESPONSE_SCHEMA, response_schema_for
+from autonomous_mixing.adapters.decision_agent.response import (
+    EQ_RESPONSE_SCHEMA,
+    RESPONSE_SCHEMA,
+    response_identity_for,
+    response_schema_for,
+)
 from autonomous_mixing.core.records.decision_exchange import (
     DecisionExchangeRequest,
     ProviderRequestIdentity,
@@ -84,6 +89,22 @@ SYSTEM = (
     '"expected_effect":"...","rationale":"...","justification":{"reasoning":"...","uncertainty":"...",'
     '"assumptions":[],"limitations":[]}}'
 )
+
+
+# Old SYSTEM/PROMPT remain literal and byte-identical. Only the EQ interface uses these minimal wording changes.
+EQ_PROMPT = VersionRef("autonomous_mixing.claude_prompt", "8")
+EQ_SYSTEM = (
+    SYSTEM.replace("is a reversible gain trial", "is a reversible gain or bell-EQ trial")
+    .replace("Advertised gain controls and bounds", "Advertised gain and bell-EQ controls and bounds")
+    .replace(
+        "that the gain moves each numerical relationship",
+        "that the proposed operation moves each numerical relationship",
+    )
+)
+
+
+def interface_versions(eq_context=None):
+    return (PROMPT, RESPONSE_SCHEMA) if eq_context is None else (EQ_PROMPT, EQ_RESPONSE_SCHEMA)
 
 
 def provider_identity(config: ClaudeConfig):
@@ -162,17 +183,19 @@ class ClaudeRequestTooLarge(ValueError):
     """Complete public request exceeds its engineering byte bound."""
 
 
-def build_claude_request(situation, *, config: ClaudeConfig, exchange_id, requested_at, objectives=(), coverage=None):
+def build_claude_request(
+    situation, *, config: ClaudeConfig, exchange_id, requested_at, objectives=(), coverage=None, eq_context=None
+):
     """``objectives`` (ADR-046) is the call's objective evidence and ``coverage`` (ADR-048) its frozen policy context; both
     are part of the packet and its fingerprint."""
     packet = build_decision_packet(situation, limits=PacketLimits(config.max_request_bytes), objectives=objectives,
-                                   coverage=coverage)  # fmt: skip
+                                   coverage=coverage, eq_context=eq_context)  # fmt: skip
     text = canonical_json(
         {
             "model": config.model,
             "max_tokens": config.max_tokens,
             "temperature": config.temperature,
-            "system": SYSTEM,
+            "system": SYSTEM if eq_context is None else EQ_SYSTEM,
             "messages": [{"role": "user", "content": packet.payload}],
             "stream": False,
             "output_config": {
@@ -188,8 +211,8 @@ def build_claude_request(situation, *, config: ClaudeConfig, exchange_id, reques
         packet,
         text,
         sha256_text(text),
-        PROMPT,
-        RESPONSE_SCHEMA,
+        interface_versions(eq_context)[0],
+        response_identity_for(packet),
         provider_identity(config),
         requested_at,
     )

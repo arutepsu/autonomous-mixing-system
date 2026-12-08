@@ -224,6 +224,7 @@ class DawGateCode(Enum):
     CHANGE_BELOW_MINIMUM = "change_below_minimum"  # two-way profiles only: 0 < |change| < the direction's minimum
     START_OUT_OF_RANGE = "start_out_of_range"
     TARGET_OUT_OF_RANGE = "target_out_of_range"
+    UNSUPPORTED_OPERATION = "unsupported_operation"  # E2c: native EQ has no calibrated device operation
 
 
 @dataclass(frozen=True)

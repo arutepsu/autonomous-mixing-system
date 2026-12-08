@@ -7,10 +7,12 @@ from autonomous_mixing.core.records.actions import (
     Action,
     ExecutionReceipt,
     ExecutionStatus,
+    SetTrackGain,
     derive_candidate_checkpoint,
     validate_receipt_against_checkpoint,
 )
 from autonomous_mixing.core.records.artifacts import ArtifactKind, AudioArtifact
+from autonomous_mixing.core.records.equalization import ProjectEqState, SetTrackBellEq, TrackEqState
 from autonomous_mixing.core.records.identifiers import CheckpointId, TrackId
 from autonomous_mixing.core.records.invariants import require_instance, require_utc
 from autonomous_mixing.core.records.project import (
@@ -78,23 +80,20 @@ def derive_candidate_project_state(
     checkpoint_id: CheckpointId,
     captured_at: datetime,
 ) -> ProjectState:
-    """Assemble the complete candidate state claimed by an executed gain action and its receipt.
+    """Assemble the complete candidate state claimed by one track-gain or bell-EQ action.
 
     First runs ``validate_gain_execution`` and rejects a candidate revision that reuses any locally
     known revision (state, audio members, fixed baselines). The snapshot keeps the previous track
     inventory and order at the receipt's candidate revision and the supplied UTC capture time. Audio
     membership comes from ``derive_candidate_checkpoint``. Processing replaces only the target's
-    ``gain_db`` with the requested absolute value; fixed input artifacts, non-target settings and their
-    order are carried over unchanged. No baseline or zero gain is invented. This does not render,
+    gain for a gain action, or replaces/clears the single bell slot for an EQ action. All other
+    settings and fixed input artifacts are carried over unchanged. No baseline or zero gain is invented. This does not render,
     accept or compute deltas; an executor must later verify the actual outputs.
     """
     require_instance(checkpoint_id, CheckpointId, "checkpoint_id")
     require_utc(captured_at, "captured_at")
     if isinstance(previous, ProjectState) and previous.daw is not None:
         raise ValueError("a DAW-controlled state is derived by core.loop.daw_transitions, never by the offline path")
-    # STAGING BOUNDARY (bounded-EQ plan E2b; E2c replaces it with EQ-preserving derivation): refuse, never drop EQ.
-    if isinstance(previous, ProjectState) and previous.equalization is not None:
-        raise ValueError("the previous state carries EQ, which gain-only candidate derivation cannot preserve")
     validate_gain_execution(previous, receipt, action)
     if receipt.candidate_revision in previous.known_revisions:
         raise ValueError(f"candidate revision {receipt.candidate_revision} reuses a locally known revision")
@@ -105,8 +104,19 @@ def derive_candidate_project_state(
     snapshot = ProjectSnapshot(previous.project_id, revision, captured_at, previous.snapshot.tracks)
     gains = tuple(
         TrackGainState(gain.track_id, gain.input_artifact, action.operation.value_db)
-        if gain.track_id == target
+        if gain.track_id == target and isinstance(action.operation, SetTrackGain)
         else gain
         for gain in previous.processing.track_gains
     )
-    return ProjectState(snapshot, ProjectProcessingState(previous.project_id, revision, gains), audio)
+    slots = [] if previous.equalization is None else list(previous.equalization.tracks)
+    if isinstance(action.operation, SetTrackBellEq):
+        new = action.operation.setting
+        slots = [
+            TrackEqState(t.track_id, new) if t.track_id == target and new is not None else t
+            for t in slots
+            if t.track_id != target or new is not None
+        ]
+        if new is not None and not any(t.track_id == target for t in slots):
+            slots.append(TrackEqState(target, new))
+    eq = ProjectEqState(previous.project_id, revision, tuple(slots)) if slots else None
+    return ProjectState(snapshot, ProjectProcessingState(previous.project_id, revision, gains), audio, equalization=eq)

@@ -8,6 +8,7 @@ from autonomous_mixing.core.records.capabilities import (
     RendererCapabilities,
 )
 from autonomous_mixing.core.records.context import MusicalContext
+from autonomous_mixing.core.records.equalization import AvailableTrackEq, BellEqBounds
 from autonomous_mixing.core.records.identifiers import TrackId
 from autonomous_mixing.core.records.invariants import require_instance
 from autonomous_mixing.core.records.observation import AnalysisScope
@@ -51,6 +52,25 @@ def build_action_capability_view(
         tuple(permission.track_id for permission in policy.gain_permissions), "ActionAdmissionPolicy.gain_permissions"
     )
 
+    snapshot.require_known_tracks(tuple(p.track_id for p in policy.eq_permissions), "EQ permissions")
+    eq_actions = []
+    if renderer.bell_eq is not None and state.daw is None:
+        supported_eq = renderer.bell_eq
+        eq_permissions = {p.track_id: p.bounds for p in policy.eq_permissions}
+        for track in scope.track_ids:
+            permitted = eq_permissions.get(track)
+            if permitted is None or track in context.protected_track_ids:
+                continue
+            ranges = [
+                (
+                    max(getattr(permitted, f"minimum_{d}"), getattr(supported_eq, f"minimum_{d}")),
+                    min(getattr(permitted, f"maximum_{d}"), getattr(supported_eq, f"maximum_{d}")),
+                )
+                for d in ("hz", "db", "q")
+            ]
+            if all(low <= high for low, high in ranges):
+                eq_actions.append(AvailableTrackEq(track, BellEqBounds(*(v for pair in ranges for v in pair))))
+
     permissions: dict[TrackId, TrackGainPermission] = {p.track_id: p for p in policy.gain_permissions}
     supported = renderer.gain_bounds
     actions: list[AvailableTrackGain] = []
@@ -74,4 +94,5 @@ def build_action_capability_view(
         renderer_reference=renderer.reference,
         scope=scope,
         gain_actions=tuple(actions),
+        eq_actions=tuple(eq_actions),
     )

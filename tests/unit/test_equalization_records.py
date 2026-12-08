@@ -197,10 +197,9 @@ def test_processing_spec_eq_rule_and_render_plan_target_eq_are_typed():
         replace(PLAN, target_eq=SetTrackBellEq(T1, 1000.0, 0.0, 1.0))
 
 
-def test_action_operation_is_still_gain_only_in_e2b():
-    """Staging: the Action union is widened only together with explicit consumer dispatch (E2c)."""
-    with pytest.raises(ValueError):
-        Action(ActionId("a-eq"), STATE.project_id, STATE.revision, SetTrackBellEq(T1, 1000.0, -3.0, 2.0))
+def test_action_operation_supports_eq_with_e2c_explicit_dispatch():
+    action = Action(ActionId("a-eq"), STATE.project_id, STATE.revision, SetTrackBellEq(T1, 1000.0, -3.0, 2.0))
+    assert decode(encode(action)) == action
 
 
 # --- codec allowlist entries ---------------------------------------------------------------------------------------

@@ -1,4 +1,4 @@
-"""Gain/full-mix processor: the first ``Renderer`` implementation (ADR-020 §5, ADR-026).
+"""Gain/full-mix processor: the first ``Renderer`` implementation (ADR-020 ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â§5, ADR-026).
 
 One instance is bound to one pre-allocated workspace. The caller (a future execution service) holds
 the project state and the protected-location inventory, allocates the workspace and constructs the
@@ -6,7 +6,7 @@ processor; the plan's inputs are then looked up in ``workspace.request.protected
 allocation requires to cover every current audio member and fixed baseline.
 
 ``process(plan)`` verifies every input it reads before anything is written, renders the fixed target
-input at the requested absolute gain, sums the mix in recipe order with the new target stem in place
+input through its optional single bell EQ and requested absolute gain, sums the mix in recipe order with the new target stem in place
 of the obsolete one, writes ``target.wav`` and then ``mix.wav`` through the exclusive WAV writer and
 describes both as a ``RenderedCandidate``. It composes existing components and adds no numerical
 behaviour. The obsolete current target stem and the current mix are never opened.
@@ -32,7 +32,7 @@ from autonomous_mixing.adapters.audio_io.integrity import (
     check_resolved_wav_integrity,
 )
 from autonomous_mixing.adapters.audio_io.locations import LocationResolutionError, ResolvedArtifactLocation
-from autonomous_mixing.adapters.rendering.dsp import apply_absolute_gain, sum_stems
+from autonomous_mixing.adapters.rendering.dsp import apply_absolute_gain, apply_bell_eq, sum_stems
 from autonomous_mixing.adapters.rendering.wav_output import WavOutputError, WrittenWav, write_wav_output
 from autonomous_mixing.adapters.rendering.workspaces import AllocatedWorkspace
 from autonomous_mixing.core.records.actions import ExecutionIssue, ExecutionStatus
@@ -48,6 +48,7 @@ from autonomous_mixing.core.records.rendering import (
 
 # Fixed identity of this implementation; increase the version whenever numerical or file behaviour changes.
 GAIN_MIX_PROCESSOR = VersionRef("autonomous_mixing.gain_mix_processor", "1")
+GAIN_EQ_MIX_PROCESSOR = VersionRef("autonomous_mixing.gain_eq_mix_processor", "1")
 # One fresh workspace per execution makes fixed names unique; they satisfy the writer's filename rule.
 TARGET_FILENAME = "target.wav"
 MIX_FILENAME = "mix.wav"
@@ -131,7 +132,7 @@ class GainMixProcessor:
         snapshot = request.state.snapshot
         if (snapshot.project_id, snapshot.revision) != (plan.project_id, plan.before_revision):
             raise ValueError("bound workspace state is not the plan's project and before revision")
-        _require_no_eq(plan, request.state.equalization is not None)
+        _require_eq_support(plan, request.state)
         _require_compatible(plan)
         _require_distinct_output_locations(plan, request.workspace.directory_token)
 
@@ -182,16 +183,14 @@ class GainMixProcessor:
             raise _Failed(f"{OUTPUT_FAILED}:{exc.code.value}", f"{filename}: {exc}{note}") from None
 
 
-def _require_no_eq(plan: RenderPlan, state_has_eq: bool) -> None:
-    """STAGING BOUNDARY (bounded-EQ plan E2b; E2c replaces it with EQ rendering): this processor renders gain only.
-
-    Preflight already refuses EQ-bearing states, so either case is a wiring error. Rendering would otherwise return
-    gain-only audio for a plan that asks for EQ, or drop the bound state's EQ from the candidate.
-    """
+def _require_eq_support(plan, state) -> None:
+    settings = () if state.equalization is None else tuple(t.setting for t in state.equalization.tracks)
     if plan.target_eq is not None:
-        raise ValueError("plan carries target_eq, but this processor renders gain only (EQ is unsupported before E2c)")
-    if state_has_eq:
-        raise ValueError("bound workspace state carries EQ, which this gain-only processor cannot preserve")
+        settings = (*settings, plan.target_eq)
+    if settings and plan.processing_spec.eq_rule is None:
+        raise ValueError("EQ requires a configured bell rendering rule")
+    if any(s.centre_frequency_hz >= plan.render_spec.sample_rate_hz / 2 for s in settings):
+        raise ValueError("bell centre frequency must be below Nyquist")
 
 
 def _require_compatible(plan: RenderPlan) -> None:
@@ -231,7 +230,17 @@ def _require_distinct_output_locations(plan: RenderPlan, token: str) -> None:
 
 def _render(plan: RenderPlan, fixed: CheckedAudio, others: dict[Any, CheckedAudio]) -> tuple[np.ndarray, np.ndarray]:
     try:
-        target = apply_absolute_gain(fixed.samples, plan.requested_gain_db)
+        samples = fixed.samples
+        if plan.target_eq is not None:
+            setting = plan.target_eq
+            samples = apply_bell_eq(
+                samples,
+                centre_frequency_hz=setting.centre_frequency_hz,
+                gain_db=setting.gain_db,
+                q=setting.q,
+                sample_rate_hz=plan.render_spec.sample_rate_hz,
+            )
+        target = apply_absolute_gain(samples, plan.requested_gain_db)
         stems = tuple(
             target if track == plan.target_track_id else others[track].samples for track in plan.recipe.track_ids
         )
@@ -273,7 +282,7 @@ def _candidate(
             input_hashes_verified=True,
             finite_samples=True,  # verifier, kernels and writer all reject non-finite samples
             peak_linear=float(np.max(np.abs(samples))),
-            processor=GAIN_MIX_PROCESSOR,
+            processor=GAIN_EQ_MIX_PROCESSOR if plan.target_eq is not None else GAIN_MIX_PROCESSOR,
             processing_spec=plan.processing_spec,
         )
 

@@ -55,6 +55,7 @@ from autonomous_mixing.core.records.decision_gate import (
     ReadyForAdmission,
     RequestContext,
 )
+from autonomous_mixing.core.records.equalization import SetTrackBellEq
 from autonomous_mixing.core.records.feedback import (
     AbstentionFeedback,
     ContextRequestFeedback,
@@ -331,12 +332,21 @@ def _blocked_reason(situation: Situation, route: EvidenceBlocked) -> tuple[str, 
     )
 
 
-def _unchanged_gain(situation: Situation, decision: Decision) -> bool:
+def _unchanged_action(situation: Situation, decision: Decision) -> bool:
     if not isinstance(situation.criteria, ExploratoryFeedbackCriteria) or not isinstance(
         decision.outcome, ACTION_PROPOSALS
     ):
         return False
     operation = decision.outcome.action.operation
+    if isinstance(operation, SetTrackBellEq):
+        if situation.state.daw is not None:
+            return False
+        current = (
+            next((t.setting for t in situation.state.equalization.tracks if t.track_id == operation.track_id), None)
+            if situation.state.equalization
+            else None
+        )
+        return current == operation.setting
     if situation.state.daw is not None:
         return any(
             g.track_id == operation.track_id and g.selected_gain_db == operation.value_db
@@ -369,7 +379,7 @@ def evaluate_decision(
     if (
         isinstance(decision.outcome, ACTION_PROPOSALS)
         and _structurally_valid(situation, response, approvals)
-        and not _unchanged_gain(situation, decision)
+        and not _unchanged_action(situation, decision)
     ):
         assessment = check_budget(
             BudgetOperation.ATTEMPT,
@@ -610,16 +620,21 @@ def act(
     progress, stop = record(progress, admission, identities=identities, journal=journal, on_progress=on_progress)
     if stop:
         return (progress, stop)
-    available = {gain.track_id: gain.bounds for gain in capabilities.gain_actions}
     operation = action.operation
+    is_eq = isinstance(operation, SetTrackBellEq)
+    available = {
+        item.track_id: item.bounds for item in (capabilities.eq_actions if is_eq else capabilities.gain_actions)
+    }
     bounds = available.get(operation.track_id)
-    if bounds is not None and _unchanged_gain(situation, decision):
+    if bounds is not None and _unchanged_action(situation, decision):
         feedback = _rejection(
             action,
             attempt_id,
             FeedbackStage.ADMISSION,
-            "gain_unchanged",
-            "the proposed absolute gain equals the current gain; nothing was executed",
+            "eq_unchanged" if is_eq else "gain_unchanged",
+            "the proposed absolute EQ equals the current slot; nothing was executed"
+            if is_eq
+            else "the proposed absolute gain equals the current gain; nothing was executed",
             not_executed=True,
         )
         progress, stop = add_feedback(
@@ -636,16 +651,29 @@ def act(
             progress,
             stop
             or (
-                TerminationReason.EXPLORATORY_GAIN_UNCHANGED,
-                "unchanged gain proposal retained as a proposal; no render or write",
+                TerminationReason.EXPLORATORY_EQ_UNCHANGED if is_eq else TerminationReason.EXPLORATORY_GAIN_UNCHANGED,
+                "unchanged EQ proposal; no render or write"
+                if is_eq
+                else "unchanged gain proposal retained as a proposal; no render or write",
             ),
         )
-    if bounds is None or not bounds.minimum_db <= operation.value_db <= bounds.maximum_db:
-        code = AdmissionRejectionCode.NO_GAIN_PERMISSION if bounds is None else AdmissionRejectionCode.OUT_OF_BOUNDS
-        explanation = (
-            f"track {operation.track_id} is not an advertised available gain action"
+    within = bounds is not None and (
+        bounds.contains(operation) if is_eq else bounds.minimum_db <= operation.value_db <= bounds.maximum_db
+    )
+    if not within:
+        code = (
+            (AdmissionRejectionCode.NO_EQ_PERMISSION if is_eq else AdmissionRejectionCode.NO_GAIN_PERMISSION)
             if bounds is None
-            else f"gain {operation.value_db} dB lies outside the advertised range [{bounds.minimum_db}, {bounds.maximum_db}] dB"
+            else AdmissionRejectionCode.OUT_OF_BOUNDS
+        )
+        explanation = (
+            "bell parameters are not an advertised available EQ action"
+            if is_eq
+            else (
+                f"track {operation.track_id} is not an advertised available gain action"
+                if bounds is None
+                else f"gain {operation.value_db} dB lies outside the advertised range [{bounds.minimum_db}, {bounds.maximum_db}] dB"
+            )
         )
         progress, reject_result_2 = reject(
             progress,

@@ -188,9 +188,11 @@ def _provider(binding) -> dict:
         "parameters": json.loads(identity.parameters),
         "prompt": _ref(binding.prompt),
         "response_schema": _ref(binding.response_schema),
-        "diagnosis_mode": HYPOTHESIS_MODE if hypotheses else SCREENED_MODE,
-        "diagnosis_method": _ref(policy.method),
-        "prepared_plan_sha256": measurement_policy_of(policy).measurement_plan.prepared_digest,
+        "diagnosis_mode": "descriptive_only" if policy is None else (HYPOTHESIS_MODE if hypotheses else SCREENED_MODE),
+        "diagnosis_method": None if policy is None else _ref(policy.method),
+        "prepared_plan_sha256": None
+        if policy is None
+        else measurement_policy_of(policy).measurement_plan.prepared_digest,
     }
     if hypotheses:
         shown["diagnosis_mode_meaning"] = "informational, not an action basis"

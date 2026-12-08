@@ -110,5 +110,25 @@ class DawHypothesisAgentBinding(HypothesisProviderRunBinding):
         _require_runtime_settings(self.runtime_settings)
 
 
+@dataclass(frozen=True)
+class OfflineAgentBinding(ProviderRunBinding):
+    """Owned descriptive-only offline composition. No fault-diagnosis policy is asserted.
+
+    This additive stored tag keeps earlier provider records unchanged. Explicit null policy distinguishes the
+    absence of a diagnosis method from a masking policy that could not run. Runtime settings contain no credential.
+    """
+
+    diagnosis_policy: None
+    runtime_settings: str
+
+    def __post_init__(self) -> None:
+        require_instance(self.provider, ProviderRequestIdentity, "provider")
+        require_instance(self.prompt, VersionRef, "prompt")
+        require_instance(self.response_schema, VersionRef, "response schema")
+        if self.diagnosis_policy is not None:
+            raise ValueError("offline descriptive binding must not assert a fault-diagnosis policy")
+        _require_runtime_settings(self.runtime_settings)
+
+
 # The closed set a run may use, by exact type; a subclass or the generic hypothesis binding is not one of them.
-RUN_BINDINGS = (ProviderRunBinding, DawAgentBinding, DawHypothesisAgentBinding)
+RUN_BINDINGS = (ProviderRunBinding, DawAgentBinding, DawHypothesisAgentBinding, OfflineAgentBinding)

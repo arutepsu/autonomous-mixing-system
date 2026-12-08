@@ -243,7 +243,8 @@ ANALYSIS_EDGES = {
     # audio_io verification path and the artifact record; NumPy otherwise. No other dsp_analysis module.
     "wav_input": (_s("integrity", "limits", "locations") | _r("artifacts"), {"numpy"}),
     "file_analyzer": (
-        {f"{ANALYSIS}.levels", f"{PORTS}.analysis", f"{PORTS}.coordinator_runtime"}
+        # E2e (2026-12-07): separate spectral analyzer shares verified-file plumbing; SciPy remains lazy.
+        {f"{ANALYSIS}.levels", f"{ANALYSIS}.band_spectrum", f"{PORTS}.analysis", f"{PORTS}.coordinator_runtime"}
         | _s("integrity", "limits", "locations")
         | _r(
             "analysis",
@@ -254,6 +255,7 @@ ANALYSIS_EDGES = {
             "observation",
             "results",
             "verification_evidence",
+            "verification",
         ),
         {"numpy"},
     ),  # fmt: skip
@@ -342,20 +344,22 @@ DECISION_AGENT_EDGES = {
     ),
     "transport": ({f"{DECISION_AGENT}.config"}, {"anthropic", "httpx2"}),
     "claude": (
-        {f"{DECISION_AGENT}.{m}" for m in ("config", "prompt", "request", "response", "transport")}
+        {f"{DECISION_AGENT}.{m}" for m in ("config", "equalization", "prompt", "request", "response", "transport")}
         | {f"{PORTS}.coordinator_runtime", f"{PORTS}.decision_audit"}
         | _r("decision", "decision_exchange", "results"), set(),
     ),
     "coverage": (_r("decision_exchange", "diagnosis", "identifiers", "masking_diagnosis", "masking_measurement", "observation"), set()),  # ADR-048 packet v4
+    # Bounded-EQ E2d (2026-12-07): frozen record-only interface context.
+    "equalization": (_r("admission", "capabilities", "coordinator_runtime", "invariants", "masking_measurement", "mix", "verification"), set()),
     "request": (
-        {f"{DECISION_AGENT}.coverage"}
-        | _r("capabilities", "context", "decision", "decision_exchange", "diagnosis", "feedback", "identifiers",
-           "invariants", "objectives", "observation", "verification", "masking_diagnosis"),  # objectives: ADR-046 packet v3
+        {f"{DECISION_AGENT}.coverage", f"{DECISION_AGENT}.equalization"}
+        | _r("actions", "capabilities", "context", "decision", "decision_exchange", "diagnosis", "feedback", "identifiers",
+           "invariants", "objectives", "observation", "verification", "masking_diagnosis", "equalization"),  # objectives: ADR-046 packet v3
         set(),
     ),
     "response": (
         {f"{DECISION_AGENT}.request", f"{PORTS}.coordinator_runtime", f"{PORTS}.decision"}
-        | _r("actions", "decision", "decision_exchange", "identifiers", "invariants", "results", "masking_diagnosis"),
+        | _r("actions", "decision", "decision_exchange", "identifiers", "invariants", "results", "masking_diagnosis", "equalization"),
         set(),
     ),
 }  # fmt: skip

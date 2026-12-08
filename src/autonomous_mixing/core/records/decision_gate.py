@@ -123,6 +123,7 @@ class ObjectiveGateCode(Enum):
     EVIDENCE_UNCITED = "objective_evidence_uncited"
     TRACK_MISMATCH = "objective_track_mismatch"
     DIRECTION_MISMATCH = "objective_direction_mismatch"
+    UNSUPPORTED_OPERATION = "objective_unsupported_operation"
 
 
 @dataclass(frozen=True)

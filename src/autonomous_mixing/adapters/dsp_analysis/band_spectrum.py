@@ -1,4 +1,4 @@
-"""Descriptive third-octave Welch band spectrum (bounded-EQ plan E1b, §4.1-§4.2). Not yet wired to any analyzer.
+"""Descriptive third-octave Welch band spectrum (bounded-EQ plan E1b, §4.1-§4.2). Used by the separate file-band-spectrum analyzer (E2e).
 
 Published methods used:
 
@@ -42,7 +42,6 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-import scipy.signal
 
 from autonomous_mixing.core.records.observation import MeasuredScalar, Unavailable
 
@@ -196,6 +195,9 @@ def third_octave_band_spectrum(samples: np.ndarray, sample_rate_hz: int) -> Band
     peak = float(np.max(np.abs(x)))
     if peak == 0.0:
         return _unavailable(NO_SIGNAL_POWER)
+    # Import only on actual spectral estimation: level-only file analysis stays NumPy-only at startup.
+    import scipy.signal
+
     # The largest scaled magnitude is exactly 1; underflow of negligible products to zero is harmless and is
     # handled locally, whatever the caller's NumPy error policy.
     with np.errstate(under="ignore", divide="ignore", invalid="ignore", over="ignore"):

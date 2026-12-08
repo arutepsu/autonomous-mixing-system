@@ -7,13 +7,14 @@ collaborators and the exception-reporting observer remain function parameters, n
 from dataclasses import dataclass
 
 from autonomous_mixing.core.records.acceptance import AcceptanceCommitted, AcceptedReference
-from autonomous_mixing.core.records.actions import Action, ExecutionReceipt
+from autonomous_mixing.core.records.actions import Action, ExecutionReceipt, SetTrackGain
 from autonomous_mixing.core.records.admission import StemBinding
 from autonomous_mixing.core.records.budgets import BudgetUsage
 from autonomous_mixing.core.records.coordinator_runtime import ClockReading, RunRequest
 from autonomous_mixing.core.records.daw_correction import DawCorrectionPlan
 from autonomous_mixing.core.records.decision import ACTION_PROPOSALS, Decision
 from autonomous_mixing.core.records.diagnosis import DiagnosisReport
+from autonomous_mixing.core.records.equalization import SetTrackBellEq
 from autonomous_mixing.core.records.feedback import DecisionFeedback
 from autonomous_mixing.core.records.identifiers import ArtifactId, AttemptId, DecisionCallId, ExecutionId, Revision
 from autonomous_mixing.core.records.integrity import ArtifactRootBinding
@@ -137,11 +138,26 @@ class PreparedCorrection:
             raise ValueError("PreparedCorrection before state differs from its plan")
         if (self.action.project_id, self.action.expected_revision) != (self.before.project_id, self.before.revision):
             raise ValueError("PreparedCorrection action differs from its before state")
-        if (self.action.operation.track_id, self.action.operation.value_db) != (
-            self.plan.target_track_id,
-            self.plan.requested_gain_db,
-        ):
+        operation = self.action.operation
+        if isinstance(operation, SetTrackGain):
+            target_eq = (
+                next((t.setting for t in self.before.equalization.tracks if t.track_id == operation.track_id), None)
+                if self.before.equalization
+                else None
+            )
+            expected_gain = operation.value_db
+        elif isinstance(operation, SetTrackBellEq):
+            if isinstance(self.plan, DawCorrectionPlan):
+                raise ValueError("native DAW EQ is not supported")
+            target_eq = operation.setting
+            gain = next((g for g in self.before.processing.track_gains if g.track_id == operation.track_id), None)
+            if gain is None:
+                raise ValueError("EQ requires an explicit gain state")
+            expected_gain = gain.gain_db
+        if (operation.track_id, expected_gain) != (self.plan.target_track_id, self.plan.requested_gain_db):
             raise ValueError("PreparedCorrection action differs from its render operation")
+        if isinstance(self.plan, RenderPlan) and self.plan.target_eq != target_eq:
+            raise ValueError("PreparedCorrection plan does not preserve the full target EQ chain")
         if isinstance(self.plan, DawCorrectionPlan):
             self.plan.validate_against(self.before)
 

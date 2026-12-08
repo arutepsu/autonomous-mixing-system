@@ -6,8 +6,8 @@ from autonomous_mixing.adapters.decision_agent.coverage import (
     MaskingCoverageContext,
     mapping_sha256,
 )
-from autonomous_mixing.adapters.decision_agent.prompt import PROMPT, build_claude_request, provider_identity
-from autonomous_mixing.adapters.decision_agent.response import RESPONSE_SCHEMA
+from autonomous_mixing.adapters.decision_agent.equalization import EqInterfaceContext, eq_interface_of
+from autonomous_mixing.adapters.decision_agent.prompt import build_claude_request, interface_versions, provider_identity
 from autonomous_mixing.core.loop.objectives import objective_evidence_at
 from autonomous_mixing.core.records.analysis import AnalysisResponse
 from autonomous_mixing.core.records.coordinator_runtime import RunRequest
@@ -33,15 +33,21 @@ class ConfiguredDecisionEvidenceSource:
     """
 
     def __init__(
-        self, *, binding: ProviderRunBinding, config: ClaudeConfig, audit, analysis_verifier=None, coverage=None
+        self,
+        *,
+        binding: ProviderRunBinding,
+        config: ClaudeConfig,
+        audit,
+        analysis_verifier=None,
+        coverage=None,
+        eq_context=None,
     ):
         require_instance(binding, ProviderRunBinding, "provider binding")
         require_instance(config, ClaudeConfig, "provider config")
-        if (binding.provider, binding.prompt, binding.response_schema) != (
-            provider_identity(config),
-            PROMPT,
-            RESPONSE_SCHEMA,
-        ):
+        if eq_context is not None:
+            require_instance(eq_context, EqInterfaceContext, "EQ context")
+        prompt, schema = interface_versions(eq_context)
+        if (binding.provider, binding.prompt, binding.response_schema) != (provider_identity(config), prompt, schema):
             raise ValueError("provider configuration differs from frozen run binding")
         if isinstance(binding, HypothesisProviderRunBinding):
             require_instance(coverage, HypothesisCoverageContext, "hypothesis coverage")
@@ -51,6 +57,7 @@ class ConfiguredDecisionEvidenceSource:
             require_instance(coverage, MaskingCoverageContext, "coverage")
             if coverage.policy != binding.diagnosis_policy:
                 raise ValueError("coverage policy differs from the frozen run binding")
+        self._eq_context = eq_context
         self._coverage = coverage
         self._binding, self._config, self._audit, self._analysis = binding, config, audit, analysis_verifier
 
@@ -76,6 +83,7 @@ class ConfiguredDecisionEvidenceSource:
                 requested_at=record.request.requested_at,
                 objectives=tuple(objectives),
                 coverage=self._coverage,
+                eq_context=self._eq_context,
             )
             if expected != record.request:
                 raise ValueError("exact Situation-derived request differs from the recorded exchange")
@@ -88,6 +96,11 @@ class ConfiguredDecisionEvidenceSource:
         requests = [e.payload for e in snapshot.events if isinstance(e.payload, RunRequest)]
         if len(requests) != 1 or requests[0].provider_binding != self.binding:
             return "stored run/provider binding is missing or changed"
+        try:
+            if eq_interface_of(requests[0]) != self._eq_context:
+                return "stored run EQ interface selection differs from the evidence context"
+        except ValueError as error:
+            return str(error)
         intents = {}
         proofs = {}
         approvals = ()
@@ -138,11 +151,13 @@ class ConfiguredDecisionEvidenceSource:
                         ) + (StateEvidence(state, response.observations, requests[0].alignment),)
                         required = {o.observation_id for o in response.observations if o.metric.name.startswith("p1.")}
                         refs = {r.observation_id: r for r in response.evidence}
-                        source = measurement_policy_of(self.binding.diagnosis_policy)
-                        frozen_digest = source.measurement_plan.prepared_digest
-                        if not required <= set(refs) or any(refs[i].prepared_digest != frozen_digest for i in required):
-                            return "P1 evidence associations are missing or use another frozen plan"
                         if required:
+                            source = measurement_policy_of(self.binding.diagnosis_policy)
+                            frozen_digest = source.measurement_plan.prepared_digest
+                            if not required <= set(refs) or any(
+                                refs[i].prepared_digest != frozen_digest for i in required
+                            ):
+                                return "P1 evidence associations are missing or use another frozen plan"
                             if self._analysis is None:
                                 return "no configured P1 evidence verifier"
                             self._analysis.verify_evidence(response, state=intent.request.state)

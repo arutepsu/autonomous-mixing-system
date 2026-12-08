@@ -248,7 +248,7 @@ class ProjectState:
     # ADR-035: a trailing optional field, so every offline state and constructor stays exactly as before.
     daw: DawParameterState | None = None
     # Bounded-EQ plan E2b (ADR-061 allowlist): offline bell-EQ slots; None is no EQ on any track. A DAW-controlled
-    # state never carries EQ (native EQ is E4). No consumer renders or derives EQ before E2c.
+    # state never carries EQ (native EQ is E4). Offline execution preserves these slots (E2c).
     equalization: ProjectEqState | None = None
 
     def __post_init__(self) -> None:

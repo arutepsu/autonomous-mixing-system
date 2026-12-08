@@ -232,6 +232,8 @@ def test_admission_signatures_match_the_baseline():
         ("PROTECTED_TRACK", "protected_track"),
         ("NO_GAIN_PERMISSION", "no_gain_permission"),
         ("OUT_OF_BOUNDS", "out_of_bounds"),
+        ("NO_EQ_PERMISSION", "no_eq_permission"),  # E2c
+        ("UNSUPPORTED_OPERATION", "unsupported_operation"),  # E2c
     ]
 
 
@@ -356,7 +358,8 @@ def test_execution_signatures_match_the_baseline():
         "INCOMPATIBLE_AUDIO",
         "UNSUPPORTED_DEPENDENCY",
         "DAW_CONTROLLED_STATE",  # ADR-035
-        "UNSUPPORTED_EQ_STATE",  # bounded-EQ E2b staging boundary
+        "UNSUPPORTED_EQ_STATE",  # E2c: EQ needs a rendering rule
+        "UNSUPPORTED_PARAMETER",  # E2c: below-Nyquist bell parameters
     ]
 
 
@@ -537,6 +540,7 @@ def test_daw_control_contract_signatures_unions_and_codes():
         "CHANGE_BELOW_MINIMUM",  # ADR-055, two-way profiles only
         "START_OUT_OF_RANGE",
         "TARGET_OUT_OF_RANGE",
+        "UNSUPPORTED_OPERATION",  # E2c: no native DAW EQ
     ]
 
 

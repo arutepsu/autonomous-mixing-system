@@ -764,7 +764,8 @@ def test_preflight_codes_are_exactly_the_planned_set():
         "INCOMPATIBLE_AUDIO",
         "UNSUPPORTED_DEPENDENCY",
         "DAW_CONTROLLED_STATE",  # ADR-035: the offline renderer never executes a DAW-controlled state
-        "UNSUPPORTED_EQ_STATE",  # bounded-EQ E2b staging boundary
+        "UNSUPPORTED_EQ_STATE",  # E2c: EQ needs a rendering rule
+        "UNSUPPORTED_PARAMETER",  # E2c: below-Nyquist bell parameters
     ]
 
 

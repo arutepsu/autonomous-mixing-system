@@ -32,6 +32,7 @@ from autonomous_mixing.core.records.decision_gate import (
     RequestContext,
 )
 from autonomous_mixing.core.records.diagnosis import ProblemCandidate
+from autonomous_mixing.core.records.equalization import SetTrackBellEq
 from autonomous_mixing.core.records.identifiers import ObservationId
 from autonomous_mixing.core.records.invariants import require_instance
 from autonomous_mixing.core.records.masking_diagnosis import EXPERIMENTAL_HYPOTHESIS_METHOD_NAME
@@ -70,6 +71,8 @@ def _objective_route(situation: Situation, decision: Decision, evidence: Objecti
     def blocked(code: ObjectiveGateCode, explanation: str) -> ObjectiveNotEstablished:
         return ObjectiveNotEstablished(decision, code, explanation)
 
+    if isinstance(outcome.action.operation, SetTrackBellEq):
+        return blocked(ObjectiveGateCode.UNSUPPORTED_OPERATION, "objective direction rules support gain only, not EQ")
     approval, assessment, check = evidence.approval, evidence.assessment, evidence.check
     if assessment is None or check is None:
         return blocked(ObjectiveGateCode.UNASSESSED, "no reproducible recorded assessment of the current state")

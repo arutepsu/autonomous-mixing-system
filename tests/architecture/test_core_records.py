@@ -56,6 +56,7 @@ ALLOWED_RECORD_IMPORTS = {
         "daw_recovery",
     },
     "daw_correction": {  # coordinator-integration Increment 1 (ADR-035); integrity and artifacts: Increment 3
+        "actions",  # E2c: explicit refusal of EQ on the DAW path
         "acceptance",
         "admission",
         "artifacts",
@@ -72,6 +73,7 @@ ALLOWED_RECORD_IMPORTS = {
         "verification_evidence",
     },
     "coordinator_progress": {
+        "equalization",  # E2c: verify the complete target operation
         "daw_correction",  # ADR-035: the DAW correction plan
         "verification_evidence",
         "identifiers",
@@ -111,7 +113,7 @@ ALLOWED_RECORD_IMPORTS = {
     "mix": {"identifiers", "invariants"},
     "context": {"identifiers", "invariants", "project"},
     "observation": {"identifiers", "invariants", "artifacts", "project"},
-    "actions": {"identifiers", "invariants", "artifacts", "project", "daw_binding"},
+    "actions": {"identifiers", "invariants", "artifacts", "project", "daw_binding", "equalization"},
     "budgets": {"identifiers", "invariants"},
     "results": {"identifiers", "invariants"},
     # R3 decision packet and exchange audit, 2026-11-22.
@@ -257,6 +259,7 @@ INVENTORY = {
         "DawAgentBinding",
         "HypothesisProviderRunBinding",
         "DawHypothesisAgentBinding",
+        "OfflineAgentBinding",  # E2f (2026-12-07): explicit descriptive-only offline owner.
         "RUN_BINDINGS",
     ),
     "decision_evidence": ("DecisionEvidenceVerified", "DecisionEvidenceRejected"),

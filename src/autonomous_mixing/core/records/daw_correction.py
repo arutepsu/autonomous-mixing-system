@@ -12,6 +12,7 @@ from datetime import datetime
 from enum import Enum
 
 from autonomous_mixing.core.records.acceptance import AcceptedReference
+from autonomous_mixing.core.records.actions import SetTrackGain
 from autonomous_mixing.core.records.admission import StemBinding, TrackGainPermission
 from autonomous_mixing.core.records.artifacts import ArtifactKind
 from autonomous_mixing.core.records.daw_binding import DawTrackBinding
@@ -312,6 +313,8 @@ class DawCorrectionSuspended:
         if not isinstance(self.decision.outcome, ACTION_PROPOSALS):
             raise ValueError("DawCorrectionSuspended requires a proposed action")
         action, plan = self.decision.outcome.action, self.plan
+        if not isinstance(action.operation, SetTrackGain):
+            raise ValueError("native DAW EQ is not supported")
         if (action.project_id, action.expected_revision) != (self.before.project_id, self.before.revision):
             raise ValueError("DawCorrectionSuspended action differs from its before state")
         if (action.operation.track_id, action.operation.value_db) != (plan.target_track_id, plan.requested_gain_db):

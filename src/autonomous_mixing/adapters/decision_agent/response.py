@@ -70,6 +70,7 @@ from autonomous_mixing.core.records.decision_exchange import (
     ResponseEnvelope,
     canonical_json,
 )
+from autonomous_mixing.core.records.equalization import SetTrackBellEq
 from autonomous_mixing.core.records.identifiers import (
     ActionId,
     ConditionId,
@@ -84,6 +85,7 @@ from autonomous_mixing.core.records.masking_diagnosis import EXPERIMENTAL_HYPOTH
 from autonomous_mixing.core.records.results import PortFailure, PortFailureCode, PortResult, Success
 
 RESPONSE_SCHEMA = VersionRef("autonomous_mixing.decision_response", "4")
+EQ_RESPONSE_SCHEMA = VersionRef("autonomous_mixing.decision_response", "5")
 _TEXT = {"type": "string", "minLength": 1}
 _TEXTS = {"type": "array", "items": _TEXT}
 _REFERENCE_RULE = "Each item is exactly one alias copied unchanged from the packet, with no label, value or commentary."
@@ -264,6 +266,60 @@ _SCHEMA_DOCUMENT = _schema_document(None, None, None, proposal=True, objective="
 RESPONSE_JSON_SCHEMA = canonical_json(_SCHEMA_DOCUMENT)
 
 
+def response_identity_for(packet: DecisionPacket) -> VersionRef:
+    """Version fixed by the recorded packet family, not by a reply's operation."""
+    require_instance(packet, DecisionPacket, "packet")
+    if packet.schema.name != "autonomous_mixing.decision_packet" or packet.schema.version not in ("6", "7", "8", "9"):
+        raise ValueError("unsupported recorded packet schema for decision response")
+    return EQ_RESPONSE_SCHEMA if packet.schema.version == "9" else RESPONSE_SCHEMA
+
+
+def _eq_schema(document) -> dict:
+    evidence = tuple(sorted(o["alias"] for o in document["observations"] if o["current"]))
+    candidates = tuple(sorted(c["alias"] for c in document["diagnosis"]["problem_candidates"]))
+    gain_tracks = tuple(sorted(c["track"] for c in document["actions"]["set_track_gain"]))
+    eq_tracks = tuple(sorted(c["track"] for c in document["actions"]["set_track_bell_eq"]))
+    tracks = tuple(sorted(set(gain_tracks) | set(eq_tracks)))
+    options = document["decision_options"]
+    proposal = options["propose_action"]["available"]
+    exploring = options["propose_exploratory_action"]["available"]
+    usable = any(o["current"] and "value" in o["result"] for o in document["observations"])
+    if proposal is not bool(candidates and tracks) or exploring is not bool(usable and tracks):
+        raise ValueError("EQ packet proposal availability contradicts observations, candidates or controls")
+    # Feedback criteria have no approved target; objective-driven EQ is unsupported.
+    if options["propose_objective_action"]["available"]:
+        raise ValueError("EQ feedback packet cannot offer an objective proposal")
+    result = _schema_document(evidence, candidates, tracks, proposal=proposal, exploratory=exploring)
+    result["$id"] = f"{EQ_RESPONSE_SCHEMA.name}@{EQ_RESPONSE_SCHEMA.version}"
+    for variant in result["oneOf"]:
+        kind = variant["properties"]["type"]["const"]
+        if kind not in ("propose_action", "propose_exploratory_action"):
+            continue
+        actions = []
+        if gain_tracks:
+            actions.append(_exploratory_variant(evidence, gain_tracks)["properties"]["action"])
+        if eq_tracks:
+            actions.append(
+                {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["operation", "track", "centre_frequency_hz", "gain_db", "q"],
+                    "properties": {
+                        "operation": {"const": "set_track_bell_eq"},
+                        "track": {"type": "string", "enum": list(eq_tracks)},
+                        "centre_frequency_hz": {"type": "number", "description": "Centre frequency in Hz."},
+                        "gain_db": {
+                            "type": "number",
+                            "description": "Absolute single-slot bell gain in dB; zero clears.",
+                        },
+                        "q": {"type": "number", "description": "Positive Audio EQ Cookbook Q."},
+                    },
+                }
+            )
+        variant["properties"]["action"] = {"oneOf": actions} if len(actions) > 1 else actions[0]
+    return result
+
+
 def response_schema_for(packet: DecisionPacket) -> dict:
     """The family schema restricted to this packet's public aliases; derived only from the outbound payload.
 
@@ -274,6 +330,11 @@ def response_schema_for(packet: DecisionPacket) -> dict:
     """
     require_instance(packet, DecisionPacket, "packet")
     document = json.loads(packet.payload)
+    identity = response_identity_for(packet)
+    if document.get("schema") != [packet.schema.name, packet.schema.version]:
+        raise ValueError("packet schema label differs from payload")
+    if identity == EQ_RESPONSE_SCHEMA:
+        return _eq_schema(document)
     evidence = tuple(sorted(o["alias"] for o in document["observations"] if o["current"]))
     candidates = tuple(sorted(c["alias"] for c in document["diagnosis"]["problem_candidates"]))
     tracks = tuple(sorted(g["track"] for g in document["actions"]["set_track_gain"]))
@@ -437,10 +498,12 @@ class _References:
         return tuple(self.one(a, kind, f"{field} item") for a in aliases)
 
 
-def _require_binding(packet: DecisionPacket, situation: Situation, objectives=(), coverage=None) -> None:
+def _require_binding(
+    packet: DecisionPacket, situation: Situation, objectives=(), coverage=None, *, eq_context=None
+) -> None:
     """The packet must be exactly the projection of ``situation``, its objective evidence and its coverage context:
     payload contents, binding and withheld text."""
-    payload, binding = project_decision_input(situation, objectives, coverage)
+    payload, binding = project_decision_input(situation, objectives, coverage, eq_context=eq_context)
     if [packet.schema.name, packet.schema.version] != json.loads(payload)["schema"]:
         raise ValueError("the packet schema label differs from its projected payload schema")
     if packet.binding != binding:
@@ -473,6 +536,7 @@ def parse_decision_response(
     limits: ResponseLimits,
     objectives=(),
     coverage=None,
+    eq_context=None,
 ) -> PortResult[DecisionResponse]:
     """Parse one recorded public response of ``request`` for ``situation`` into a validated ``DecisionResponse``.
 
@@ -486,12 +550,15 @@ def parse_decision_response(
     if not callable(getattr(identities, "next_token", None)):
         raise ValueError("identities must provide next_token()")
     _require_exchange(public_response, request)
-    if request.response_schema != RESPONSE_SCHEMA:
-        raise ValueError(f"the request was recorded under response schema {request.response_schema.name}@"
-                         f"{request.response_schema.version}; this parser implements {RESPONSE_SCHEMA.name}@"
-                         f"{RESPONSE_SCHEMA.version} and never reinterprets or revalidates another version")  # fmt: skip
+    expected_schema = response_identity_for(packet)
+    if request.response_schema != expected_schema:
+        raise ValueError(
+            f"the request was recorded under response schema {request.response_schema.name}@"
+            f"{request.response_schema.version}; this packet requires {expected_schema.name}@"
+            f"{expected_schema.version} and never reinterprets or revalidates another version"
+        )
     objectives = tuple(objectives)
-    _require_binding(packet, situation, objectives, coverage)
+    _require_binding(packet, situation, objectives, coverage, eq_context=eq_context)
     envelope = public_response.envelope
     if envelope is ResponseEnvelope.REFUSED:
         return PortFailure(PortFailureCode.UNAVAILABLE, "the provider refused the request; this is not a model "
@@ -506,7 +573,19 @@ def parse_decision_response(
         return _invalid(f"[size]: the body is {len(body)} bytes, above the {limits.max_response_bytes}-byte bound")
     try:
         document = _strict_document(body)
-        parts = _interpret(document, _References(packet.binding))
+        parts = _interpret(document, _References(packet.binding), eq_enabled=expected_schema == EQ_RESPONSE_SCHEMA)
+        if expected_schema == EQ_RESPONSE_SCHEMA and parts["type"] in (
+            "propose_action",
+            "propose_exploratory_action",
+            "propose_objective_action",
+        ):
+            public = json.loads(packet.payload)
+            if not public["decision_options"][parts["type"]]["available"]:
+                raise _Invalid("value", "proposal option is unavailable in this packet")
+            operation = parts["operation"]
+            allowed = {a["track"] for a in public["actions"].get(operation, [])}
+            if document["action"]["track"] not in allowed:
+                raise _Invalid("reference.unavailable", "action track is not an advertised control for this operation")
         if parts["type"] == "propose_action":
             eligible = {
                 c.candidate_id.value
@@ -520,7 +599,7 @@ def parse_decision_response(
     return _construct(parts, situation, identities, tuple(e.approval for e in objectives))
 
 
-def _interpret(document: dict, refs: _References) -> dict:
+def _interpret(document: dict, refs: _References, *, eq_enabled=False) -> dict:
     kind = document.get("type")
     if not isinstance(kind, str) or kind not in _KEYS:
         raise _Invalid("type", f"unsupported response type {kind!r}")
@@ -551,11 +630,19 @@ def _interpret(document: dict, refs: _References) -> dict:
             if not isinstance(addressed, str):
                 raise _Invalid("shape", "addressed_objective must be one alias string, not a list")
             parts["objective"] = refs.one(addressed, AliasKind.CONDITION, "addressed_objective")
-        _exact_keys(action, {"operation", "track", "gain_db"}, "action")
-        if not isinstance(action["operation"], str) or action["operation"] != "set_track_gain":
+        is_eq = eq_enabled and action.get("operation") == "set_track_bell_eq"
+        keys = {"operation", "track", "gain_db"} | ({"centre_frequency_hz", "q"} if is_eq else set())
+        _exact_keys(action, keys, "action")
+        if is_eq and kind == "propose_objective_action":
+            raise _Invalid("value", "objective proposals support gain only")
+        if not is_eq and (not isinstance(action["operation"], str) or action["operation"] != "set_track_gain"):
             raise _Invalid("value", f"unsupported operation {action['operation']!r}")
+        parts["operation"] = action["operation"]
         parts["track"] = refs.one(action["track"], AliasKind.TRACK, "action.track")
         parts["gain_db"] = _number(action["gain_db"], "action.gain_db")
+        if is_eq:
+            parts["centre_frequency_hz"] = _number(action["centre_frequency_hz"], "action.centre_frequency_hz")
+            parts["q"] = _number(action["q"], "action.q")
         if kind == "propose_action":
             parts["candidates"] = refs.many(document["addressed_problem_candidates"], AliasKind.CANDIDATE,
                                             "addressed_problem_candidates")  # fmt: skip
@@ -593,8 +680,12 @@ def _construct(
         elif parts["type"] == "abstain":
             outcome = Abstain(parts["reason"], parts["requested_context"])
         else:
-            action = Action(action_id, state.project_id, state.revision,
-                            SetTrackGain(TrackId(parts["track"]), parts["gain_db"]))  # fmt: skip
+            operation = (
+                SetTrackBellEq(TrackId(parts["track"]), parts["centre_frequency_hz"], parts["gain_db"], parts["q"])
+                if parts["operation"] == "set_track_bell_eq"
+                else SetTrackGain(TrackId(parts["track"]), parts["gain_db"])
+            )
+            action = Action(action_id, state.project_id, state.revision, operation)
             justification = ActionJustification(*parts["justification"])
             if parts["type"] == "propose_objective_action":
                 outcome = ProposeObjectiveAction(action, parts["expected_effect"], ConditionId(parts["objective"]),

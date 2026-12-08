@@ -77,6 +77,8 @@ def _plain(value):
 def request_json(request: DawApplyRequest) -> str:
     if not isinstance(request, DawApplyRequest):
         raise ValueError("request must be DawApplyRequest")
+    if not isinstance(request.admitted.action.operation, SetTrackGain):
+        raise ValueError("native DAW EQ cannot be serialized as a gain command")
     return _dumps({"v": 1, "request": asdict(request)})
 
 

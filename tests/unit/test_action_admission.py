@@ -447,6 +447,8 @@ def test_rejection_codes_are_exactly_the_specified_set():
         "NOT_AN_ACTION",
         "PROTECTED_TRACK",
         "NO_GAIN_PERMISSION",
+        "NO_EQ_PERMISSION",  # E2c
+        "UNSUPPORTED_OPERATION",  # E2c
         "OUT_OF_BOUNDS",
     }
 

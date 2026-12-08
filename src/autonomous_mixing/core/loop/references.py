@@ -1,15 +1,16 @@
 """Reference checks between a run, its configuration and a correction attempt."""
 
 from autonomous_mixing.core.loop.transitions import validate_gain_execution
-from autonomous_mixing.core.records.actions import Action
+from autonomous_mixing.core.records.actions import Action, SetTrackGain
 from autonomous_mixing.core.records.decision import ACTION_PROPOSALS, Decision
+from autonomous_mixing.core.records.equalization import SetTrackBellEq
 from autonomous_mixing.core.records.project import ProjectState
 from autonomous_mixing.core.records.run import CorrectionAttempt, RunRecord
 from autonomous_mixing.core.verification.consistency import validate_verification_references
 
 
 def _validate_candidate_gain_change(before: ProjectState, candidate: ProjectState, action: Action) -> None:
-    """Require exactly the action's absolute target gain; all other settings and fixed inputs unchanged."""
+    """Require exactly the requested gain or bell-slot change, preserving every other setting and input."""
     operation = action.operation
     target = operation.track_id
     before_gains = {gain.track_id: gain for gain in before.processing.track_gains}
@@ -24,10 +25,21 @@ def _validate_candidate_gain_change(before: ProjectState, candidate: ProjectStat
     candidate_target = candidate_gains[target]
     if candidate_target.input_artifact != before_gains[target].input_artifact:
         raise ValueError(f"candidate state changes the fixed input artifact of track {target}")
-    if candidate_target.gain_db != operation.value_db:
+    expected_gain = operation.value_db if isinstance(operation, SetTrackGain) else before_gains[target].gain_db
+    before_eq = {} if before.equalization is None else {t.track_id: t.setting for t in before.equalization.tracks}
+    expected_eq = dict(before_eq)
+    if isinstance(operation, SetTrackBellEq):
+        if operation.setting is None:
+            expected_eq.pop(target, None)
+        else:
+            expected_eq[target] = operation.setting
+    actual_eq = {} if candidate.equalization is None else {t.track_id: t.setting for t in candidate.equalization.tracks}
+    if actual_eq != expected_eq:
+        raise ValueError("candidate EQ differs from the requested slot change or changes another track")
+    if candidate_target.gain_db != expected_gain:
         raise ValueError(
             f"candidate gain for track {target} is {candidate_target.gain_db} dB, "
-            f"but the action requested {operation.value_db} dB"
+            f"but the action requires {expected_gain} dB"
         )
 
 

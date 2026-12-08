@@ -572,12 +572,13 @@ from autonomous_mixing.core.records.equalization import BellEqSetting, ProjectEq
 
 
 @pytest.mark.parametrize("track", ["t2", "t1"])
-def test_candidate_derivation_refuses_a_previous_state_carrying_eq(track):
+def test_candidate_derivation_preserves_a_previous_state_carrying_eq(track):
     plain = _state()
     eq = ProjectEqState(
         plain.project_id, plain.revision, (TrackEqState(TrackId(track), BellEqSetting(1e3, -3.0, 1.0)),)
     )
     previous = _state(equalization=eq)
     receipt, action = _render_step(previous, -3.0, 2)
-    with pytest.raises(ValueError, match="EQ"):
-        _derive(previous, receipt, action)
+    candidate = _derive(previous, receipt, action)
+    assert candidate.equalization.tracks == previous.equalization.tracks
+    assert candidate.equalization.revision == candidate.revision

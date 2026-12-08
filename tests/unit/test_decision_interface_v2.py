@@ -18,7 +18,6 @@ import pytest
 from decision_support import LIMITS, UTC, Clock, Tokens, diagnosis, request_for, situation, state
 from test_claude_config import config
 
-import autonomous_mixing.adapters.decision_agent.claude as claude_module
 import autonomous_mixing.adapters.decision_agent.prompt as prompt_module
 from autonomous_mixing.adapters.decision_agent.claude import ClaudeDecisionMaker
 from autonomous_mixing.adapters.decision_agent.prompt import PROMPT, SYSTEM, build_claude_request
@@ -370,7 +369,6 @@ def test_a_stored_v1_exchange_stays_readable_and_labelled_but_is_not_replayed_as
 
         v1 = VersionRef("autonomous_mixing.claude_prompt", "1")
         monkeypatch.setattr(prompt_module, "PROMPT", v1)
-        monkeypatch.setattr(claude_module, "PROMPT", v1)
         maker = ClaudeDecisionMaker(config=config(), transport=Transport(received(ABSTAIN)), audit=store,
                                     identities=Tokens(), clock=Clock())  # fmt: skip
         assert isinstance(maker.decide(s), Success)
@@ -392,11 +390,12 @@ def test_a_stored_v1_exchange_stays_readable_and_labelled_but_is_not_replayed_as
 def test_a_run_bound_to_prompt_v1_is_refused_on_reopen(tmp_path, monkeypatch):
     from agent_runtime_support import Setup, provider_config
 
-    from autonomous_mixing.drivers import agent_runtime, decision_evidence
+    from autonomous_mixing.drivers import agent_runtime
     from autonomous_mixing.drivers.agent_runtime import DawAgentRuntime
 
     setup = Setup(tmp_path, silent=True)  # stops before any decision call: only the frozen binding carries versions
-    for module in (agent_runtime, decision_evidence):
+    # E2d centralizes interface identities in prompt; patch that source and the runtime binding.
+    for module in (agent_runtime, prompt_module):
         monkeypatch.setattr(module, "PROMPT", VersionRef("autonomous_mixing.claude_prompt", "1"))
         monkeypatch.setattr(module, "RESPONSE_SCHEMA", VersionRef("autonomous_mixing.decision_response", "1"))
     with setup.create() as runtime:

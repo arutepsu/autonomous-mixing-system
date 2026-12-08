@@ -123,6 +123,7 @@ _REASON_OUTCOMES = {
     TerminationReason.EXPLORATORY_CANDIDATE_RETAINED: RunOutcome.TECHNICALLY_ACCEPTED,
     TerminationReason.NO_CHANGE_PROPOSED: RunOutcome.ABSTAINED,
     TerminationReason.EXPLORATORY_GAIN_UNCHANGED: RunOutcome.ABSTAINED,
+    TerminationReason.EXPLORATORY_EQ_UNCHANGED: RunOutcome.ABSTAINED,
     TerminationReason.INSUFFICIENT_EVIDENCE: RunOutcome.ABSTAINED,
     TerminationReason.MISSING_CONTEXT: RunOutcome.ABSTAINED,
     TerminationReason.CONFLICTING_CONSTRAINTS: RunOutcome.ABSTAINED,

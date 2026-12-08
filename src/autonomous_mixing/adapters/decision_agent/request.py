@@ -61,6 +61,8 @@ from autonomous_mixing.adapters.decision_agent.coverage import (
     matched_jobs,
     partial_completion_report,
 )
+from autonomous_mixing.adapters.decision_agent.equalization import EqInterfaceContext
+from autonomous_mixing.core.records.actions import SetTrackGain
 from autonomous_mixing.core.records.capabilities import AvailableTrackGain
 from autonomous_mixing.core.records.context import AssertionSource
 from autonomous_mixing.core.records.decision import Situation
@@ -76,6 +78,7 @@ from autonomous_mixing.core.records.decision_exchange import (
     sha256_text,
 )
 from autonomous_mixing.core.records.diagnosis import DiagnosisCoverage, ProblemCandidate
+from autonomous_mixing.core.records.equalization import SetTrackBellEq
 from autonomous_mixing.core.records.feedback import (
     AbstentionFeedback,
     ActionFeedback,
@@ -103,10 +106,15 @@ from autonomous_mixing.core.records.verification import (
 PACKET_SCHEMA = VersionRef("autonomous_mixing.decision_packet", "6")
 _FEEDBACK_PACKET_SCHEMA = VersionRef("autonomous_mixing.decision_packet", "7")
 _PARTIAL_PACKET_SCHEMA = VersionRef("autonomous_mixing.decision_packet", "8")
+_EQ_PACKET_SCHEMA = VersionRef("autonomous_mixing.decision_packet", "9")
 
 
-def _packet_schema(situation: Situation, coverage: MaskingCoverageContext | None) -> VersionRef:
+def _packet_schema(situation: Situation, coverage: MaskingCoverageContext | None, eq_context=None) -> VersionRef:
     """@8 iff the coverage context selects the partial completion report (only with feedback criteria), else @7/@6."""
+    if eq_context is not None:
+        require_instance(eq_context, EqInterfaceContext, "EQ context")
+        eq_context.validate(situation, coverage)
+        return _EQ_PACKET_SCHEMA
     feedback = isinstance(situation.criteria, ExploratoryFeedbackCriteria)
     if coverage is not None and coverage.partial_report is not None:
         if not feedback:
@@ -352,7 +360,7 @@ def _observation(observation: Observation, alias_value: str, alias: _Aliases, re
     return document
 
 
-def _tracks(situation: Situation, alias: _Aliases) -> list:
+def _tracks(situation: Situation, alias: _Aliases, eq_enabled=False) -> list:
     context, state = situation.context, situation.state
     roles = {r.track_id: r for r in context.track_roles}
     if state.daw is not None:
@@ -372,6 +380,16 @@ def _tracks(situation: Situation, alias: _Aliases) -> list:
                 "gain_coordinate": None if gain is None else gain[1],
             }
         )
+    if eq_enabled:
+        settings = {} if state.equalization is None else {t.track_id: t.setting for t in state.equalization.tracks}
+        for track, document in zip(state.snapshot.tracks, documents, strict=True):
+            setting = settings.get(track.track_id)
+            document["current_bell_eq"] = (
+                None
+                if setting is None
+                else {"centre_frequency_hz": setting.centre_frequency_hz, "gain_db": setting.gain_db, "q": setting.q}
+            )
+            document["eq_coordinate"] = "absolute single slot; replaces, zero gain clears"
     return sorted(documents, key=lambda d: d["alias"])
 
 
@@ -540,13 +558,13 @@ def _objective_option(situation: Situation, objectives, documents: list, exhaust
             "execution_limits": exhausted}  # fmt: skip
 
 
-def _decision_options(situation: Situation, objectives=(), documents=()) -> dict:
+def _decision_options(situation: Situation, objectives=(), documents=(), eq_enabled=False) -> dict:
     """The policy and factual availability of each outcome; derived from the same facts the core validates."""
     unavailable = []
     if not any(c.method.name != EXPERIMENTAL_HYPOTHESIS_METHOD_NAME for c in situation.diagnosis.candidates):
         unavailable.append("no_problem_candidates")
-    if not situation.capabilities.gain_actions:
-        unavailable.append("no_advertised_gain_control")
+    if not situation.capabilities.gain_actions and not (eq_enabled and situation.capabilities.eq_actions):
+        unavailable.append("no_advertised_control" if eq_enabled else "no_advertised_gain_control")
     limits, usage = situation.limits, situation.usage
     exhausted = []
     if limits.max_attempts - usage.attempts <= 0:
@@ -560,8 +578,8 @@ def _decision_options(situation: Situation, objectives=(), documents=()) -> dict
     untried = [] if exploring else ["not_an_exploratory_run"]
     if exploring and all(not isinstance(o.result, MeasuredScalar) for o in situation.observations):
         untried.append("no_available_observation")
-    if exploring and not situation.capabilities.gain_actions:
-        untried.append("no_advertised_gain_control")
+    if exploring and not situation.capabilities.gain_actions and not (eq_enabled and situation.capabilities.eq_actions):
+        untried.append("no_advertised_control" if eq_enabled else "no_advertised_gain_control")
     return {
         "proposal_bases": [
             PROPOSAL_BASIS,
@@ -584,7 +602,9 @@ def _decision_options(situation: Situation, objectives=(), documents=()) -> dict
     }
 
 
-def _action_outcome(feedback: ActionFeedback, alias: _Aliases) -> dict:
+def _action_outcome(feedback: ActionFeedback, alias: _Aliases, eq_enabled=False) -> dict:
+    if not eq_enabled and not isinstance(feedback.action.operation, SetTrackGain):
+        raise ValueError("EQ history requires the future EQ provider interface (E2d)")
     by_id: dict = {}
     observations = []
     for item in feedback.observations:
@@ -594,11 +614,21 @@ def _action_outcome(feedback: ActionFeedback, alias: _Aliases) -> dict:
     verification = feedback.verification
     return {
         "type": "action",
-        "action": {
-            "operation": "set_track_gain",
-            "track": alias(AliasKind.TRACK, feedback.action.operation.track_id),
-            "gain_db": feedback.action.operation.value_db,
-        },  # fmt: skip
+        "action": (
+            {
+                "operation": "set_track_bell_eq",
+                "track": alias(AliasKind.TRACK, feedback.action.operation.track_id),
+                "centre_frequency_hz": feedback.action.operation.centre_frequency_hz,
+                "gain_db": feedback.action.operation.gain_db,
+                "q": feedback.action.operation.q,
+            }
+            if isinstance(feedback.action.operation, SetTrackBellEq)
+            else {
+                "operation": "set_track_gain",
+                "track": alias(AliasKind.TRACK, feedback.action.operation.track_id),
+                "gain_db": feedback.action.operation.value_db,
+            }
+        ),
         "disposition": feedback.disposition.value,
         "stage": feedback.stage.value,
         "execution_status": None if feedback.execution_status is None else feedback.execution_status.value,
@@ -623,11 +653,11 @@ def _action_outcome(feedback: ActionFeedback, alias: _Aliases) -> dict:
     }
 
 
-def _outcome(entry: DecisionFeedback, alias: _Aliases) -> dict:
+def _outcome(entry: DecisionFeedback, alias: _Aliases, eq_enabled=False) -> dict:
     outcome = entry.outcome
     match outcome:
         case ActionFeedback():
-            return _action_outcome(outcome, alias)
+            return _action_outcome(outcome, alias, eq_enabled)
         case NoChangeFeedback():
             return {"type": "no_change", "explanation": outcome.explanation}
         case AbstentionFeedback():
@@ -648,7 +678,7 @@ def _revision(value: Revision | None, alias: _Aliases) -> str | None:
     return None if value is None else alias(AliasKind.REVISION, value)
 
 
-def _history(situation: Situation, alias: _Aliases) -> list:
+def _history(situation: Situation, alias: _Aliases, eq_enabled=False) -> list:
     return [
         {
             "call": alias(AliasKind.DECISION_CALL, entry.call_id),
@@ -664,14 +694,18 @@ def _history(situation: Situation, alias: _Aliases) -> list:
                 "daw_writes": entry.usage.daw_writes,
                 "elapsed_seconds": entry.usage.elapsed_seconds,
             },  # fmt: skip
-            "outcome": _outcome(entry, alias),
+            "outcome": _outcome(entry, alias, eq_enabled),
         }
         for entry in situation.history.entries
     ]
 
 
 def project_decision_input(
-    situation: Situation, objectives=(), coverage: MaskingCoverageContext | None = None
+    situation: Situation,
+    objectives=(),
+    coverage: MaskingCoverageContext | None = None,
+    *,
+    eq_context: EqInterfaceContext | None = None,
 ) -> tuple[str, DecisionPacketBinding]:
     """The unbounded canonical outbound payload of ``situation`` and its local binding (no size check).
 
@@ -682,6 +716,8 @@ def project_decision_input(
     situation's masking coverage needs it and it is missing, or when the two do not match exactly.
     """
     require_instance(situation, Situation, "situation")
+    if eq_context is None and (situation.capabilities.eq_actions or situation.state.equalization is not None):
+        raise ValueError("EQ capabilities and state require the future EQ provider interface (E2d)")
     jobs = matched_jobs(situation.diagnosis, coverage)
     objectives = tuple(objectives)
     for evidence in objectives:
@@ -690,7 +726,7 @@ def project_decision_input(
     alias = _Aliases(bindings)
     capabilities = situation.capabilities
     objective_documents = _approved_objectives(situation, objectives, alias)
-    schema = _packet_schema(situation, coverage)
+    schema = _packet_schema(situation, coverage, eq_context)
     partial = partial_completion_report(
         situation.observations, coverage, track_alias=lambda t: alias(AliasKind.TRACK, t),
         observation_alias=lambda o: alias(AliasKind.CURRENT_OBSERVATION, o.observation_id),
@@ -703,7 +739,7 @@ def project_decision_input(
         "semantics": SEMANTICS,
         "state_revision": alias(AliasKind.REVISION, situation.state.revision),
         "scope": _scope(situation.scope, alias),
-        "tracks": _tracks(situation, alias),
+        "tracks": _tracks(situation, alias, eq_context is not None),
         "producer_preferences": [
             {"text": p.description, "tracks": [alias(AliasKind.TRACK, t) for t in p.track_ids], **_provenance(p.source)}
             for p in situation.context.preferences
@@ -729,14 +765,14 @@ def project_decision_input(
                 if c.method.name == EXPERIMENTAL_HYPOTHESIS_METHOD_NAME
             ],
         },
-        "decision_options": _decision_options(situation, objectives, objective_documents),
+        "decision_options": _decision_options(situation, objectives, objective_documents, eq_context is not None),
         "approved_objectives": sorted(objective_documents, key=lambda d: d["objective"]),
         "actions": {
             "set_track_gain": [_gain_action(a, alias) for a in capabilities.gain_actions],
             "protected_tracks": sorted(alias(AliasKind.TRACK, t) for t in situation.context.protected_track_ids),
         },
         "budget": _budget(situation),
-        "history": _history(situation, alias),
+        "history": _history(situation, alias, eq_context is not None),
     }
     if isinstance(situation.criteria, ExploratoryFeedbackCriteria):
         document["exploratory_feedback"] = {
@@ -748,6 +784,41 @@ def project_decision_input(
             "failed_candidate": "a rejected or uncertain candidate follows existing recovery and then stops; the last accepted state remains authoritative and restoration is claimed only when verified",
             "exhausted_execution_budget": "a decision may still review current evidence when its call budget remains, but no further change is executed after execution budgets are exhausted",
         }
+    if eq_context is not None:
+        document["actions"]["set_track_bell_eq"] = [
+            {
+                "track": alias(AliasKind.TRACK, a.track_id),
+                "centre_frequency_hz": [a.bounds.minimum_hz, a.bounds.maximum_hz],
+                "gain_db": [a.bounds.minimum_db, a.bounds.maximum_db],
+                "q": [a.bounds.minimum_q, a.bounds.maximum_q],
+            }
+            for a in capabilities.eq_actions
+        ]
+        document["semantics"] = {
+            **SEMANTICS,
+            "exploratory": SEMANTICS["exploratory"].replace(
+                "reversible gain trial", "reversible gain or bell-EQ trial"
+            ),
+            "capability_vs_permission": SEMANTICS["capability_vs_permission"].replace(
+                "set_track_gain control", "set_track_gain or set_track_bell_eq control"
+            ),
+            "decision_options": (
+                "propose_action is available only with at least one supplied problem candidate and at least one "
+                "advertised gain or bell-EQ control. propose_exploratory_action is available only in an explicitly "
+                "exploratory run with an available current observation and at least one advertised gain or bell-EQ "
+                "control; objective proposals are unavailable in this feedback interface. Availability is not a "
+                "recommendation. " + "execution_limits" + SEMANTICS["decision_options"].split("execution_limits", 1)[1]
+            ),
+            "set_track_bell_eq": "Absolute single bell slot: replaces the current slot, never stacks filters. gain_db zero clears the slot. Frequency is Hz and q is the Audio EQ Cookbook parameter, not a DAW bandwidth control. One action per decision: gain or EQ. A gain action preserves EQ; an EQ action preserves gain. No minimum step or makeup gain is implied.",
+            "spectral_observations": "Descriptive spectral measurements are not unwanted-resonance diagnoses or proof of audible improvement. The agent may judge an exploratory action worth trying, or choose no_change or abstain.",
+            "processing_order": "Immutable stem input, then one causal bell with zero initial state and truncated tail, then absolute gain, then the declared linear mix sum. Guard outcomes remain predictions until fresh measurement.",
+        }
+        document["exploratory_feedback"]["unchanged_eq"] = (
+            "An admitted exact repeat of the current slot, or zero gain when no slot exists, ends without rendering. Zero gain clears an existing slot."
+        )
+        operations = [name for name in ("set_track_gain", "set_track_bell_eq") if document["actions"][name]]
+        for name in ("propose_action", "propose_exploratory_action"):
+            document["decision_options"][name]["available_operations"] = operations
     if partial is not None:
         document["partial_completion_report"] = partial
     payload = canonical_json(document)
@@ -759,17 +830,24 @@ def project_decision_input(
 
 
 def build_decision_packet(
-    situation: Situation, *, limits: PacketLimits, objectives=(), coverage: MaskingCoverageContext | None = None
+    situation: Situation,
+    *,
+    limits: PacketLimits,
+    objectives=(),
+    coverage: MaskingCoverageContext | None = None,
+    eq_context: EqInterfaceContext | None = None,
 ) -> DecisionPacket:
     """Project ``situation`` (with its objective evidence and coverage context) onto the versioned outbound packet; ``DecisionPacketTooLarge``
     beyond ``limits``."""
     require_instance(situation, Situation, "situation")
     require_instance(limits, PacketLimits, "limits")
-    payload, binding = project_decision_input(situation, objectives, coverage)
+    payload, binding = project_decision_input(situation, objectives, coverage, eq_context=eq_context)
     size = len(payload.encode("utf-8"))
     if size > limits.max_payload_bytes:
         raise DecisionPacketTooLarge(
             f"the decision packet is {size} bytes, above the {limits.max_payload_bytes}-byte bound; nothing is "
             "truncated or summarized"
         )
-    return DecisionPacket(_packet_schema(situation, coverage), ALIAS_STRATEGY, payload, sha256_text(payload), binding)
+    return DecisionPacket(
+        _packet_schema(situation, coverage, eq_context), ALIAS_STRATEGY, payload, sha256_text(payload), binding
+    )

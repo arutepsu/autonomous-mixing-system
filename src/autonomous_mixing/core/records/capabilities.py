@@ -82,7 +82,7 @@ class ActionCapabilityView:
     renderer_reference: VersionRef
     scope: AnalysisScope
     gain_actions: tuple[AvailableTrackGain, ...]
-    # Bounded-EQ plan E2b (ADR-061 allowlist): advertised bell-EQ targets; nothing derives them before E2c.
+    # Bounded-EQ plan E2b (ADR-061 allowlist): advertised bell-EQ targets, derived from permission and renderer intersections.
     eq_actions: tuple[AvailableTrackEq, ...] = ()
 
     def __post_init__(self) -> None:

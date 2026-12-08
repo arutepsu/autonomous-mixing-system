@@ -74,8 +74,8 @@ class RenderPlan:
     render_spec: RenderSpec
     processing_spec: ProcessingSpec
     workspace: ExecutionWorkspace
-    # Bounded-EQ plan E2b (ADR-061 allowlist): the target's full bell setting for the render, None for no EQ. No
-    # processor reads it before E2c; an omitted default keeps every gain-only plan's stored form unchanged.
+    # Bounded-EQ plan E2b (ADR-061 allowlist): the target's full bell setting for the render, None for no EQ. The offline
+    # processor applies this before gain (E2c); an omitted default keeps every gain-only plan's stored form unchanged.
     target_eq: BellEqSetting | None = None
 
     def __post_init__(self) -> None:

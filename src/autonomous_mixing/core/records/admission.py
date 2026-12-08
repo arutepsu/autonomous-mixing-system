@@ -47,7 +47,7 @@ class ActionAdmissionPolicy:
     project_id: ProjectId
     gain_permissions: tuple[TrackGainPermission, ...]
     # Bounded-EQ plan E2b (ADR-061 allowlist): explicit bell-EQ permissions; empty denies every EQ action. Admission
-    # does not read them before E2c.
+    # checks these independently of gain permissions (E2c).
     eq_permissions: tuple[TrackEqPermission, ...] = ()
 
     def __post_init__(self) -> None:
@@ -96,6 +96,8 @@ class AdmissionRejectionCode(Enum):
     PROTECTED_TRACK = "protected_track"
     NO_GAIN_PERMISSION = "no_gain_permission"
     OUT_OF_BOUNDS = "out_of_bounds"
+    NO_EQ_PERMISSION = "no_eq_permission"
+    UNSUPPORTED_OPERATION = "unsupported_operation"
 
 
 @dataclass(frozen=True)
@@ -189,9 +191,9 @@ class PreflightCode(Enum):
     INCOMPATIBLE_AUDIO = "incompatible_audio"
     UNSUPPORTED_DEPENDENCY = "unsupported_dependency"
     DAW_CONTROLLED_STATE = "daw_controlled_state"  # ADR-035: the offline renderer never executes a DAW state
-    # Bounded-EQ plan E2b staging boundary: the gain-only path cannot render or carry EQ, so any EQ-bearing state is
-    # refused. E2c narrows it to states whose EQ the processing spec cannot render (no ``eq_rule``).
+    # E2c: the processing specification must explicitly support any requested or retained EQ.
     UNSUPPORTED_EQ_STATE = "unsupported_eq_state"
+    UNSUPPORTED_PARAMETER = "unsupported_parameter"
 
 
 @dataclass(frozen=True)

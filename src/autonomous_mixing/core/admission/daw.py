@@ -8,7 +8,7 @@ profile. Neither grants audio acceptance or touches the DAW.
 import math
 import struct
 
-from autonomous_mixing.core.records.actions import Action
+from autonomous_mixing.core.records.actions import Action, SetTrackGain
 from autonomous_mixing.core.records.admission import AdmittedAction, TrackGainPermission
 from autonomous_mixing.core.records.capabilities import GainBounds
 from autonomous_mixing.core.records.daw import DawGainResolution, DawTrackState
@@ -74,6 +74,8 @@ def resolve_daw_gain(
     No calibration, permission decision or audio-processing claim is implied.
     """
     require_instance(action, Action, "action")
+    if not isinstance(action.operation, SetTrackGain):
+        raise ValueError("native DAW EQ is not supported")
     require_instance(state, DawTrackState, "state")
     require_instance(observed_fader, DawFaderReading, "observed_fader")
     require_finite(normalized_tolerance, "normalized_tolerance")
@@ -271,6 +273,8 @@ def gate_daw_apply(
     if unresolved_command_id is not None and not isinstance(unresolved_command_id, str):
         raise ValueError("unresolved_command_id must be a str or None")
 
+    if not isinstance(admitted.action.operation, SetTrackGain):
+        return DawApplyRejected(DawGateCode.UNSUPPORTED_OPERATION, "native DAW EQ is not supported")
     if unresolved_command_id is not None:
         return DawApplyRejected(
             DawGateCode.UNRESOLVED_OPERATION, f"operation {unresolved_command_id} is unresolved; reconcile it first"

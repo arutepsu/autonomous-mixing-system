@@ -21,6 +21,7 @@ from autonomous_mixing.core.records.acceptance import AcceptanceEvent
 from autonomous_mixing.core.records.actions import (
     ExecutionReceipt,
     ExecutionStatus,
+    SetTrackGain,
     derive_candidate_checkpoint,
     validate_receipt_against_checkpoint,
 )
@@ -44,6 +45,8 @@ def _check_context(previous: ProjectState, verified: DawImportVerified, apply: D
     require_instance(verified, DawImportVerified, "verified")
     require_instance(apply, DawApplyRequest, "apply")
     request, action = verified.request, apply.admitted.action
+    if previous.equalization is not None or not isinstance(action.operation, SetTrackGain):
+        raise ValueError("native DAW EQ is not supported")
     problem = daw_apply_export_problem(apply, request)
     if problem is not None:
         raise ValueError(problem)
@@ -73,6 +76,8 @@ def daw_execution_receipt(
     """The ``CANDIDATE_READY`` receipt of a verified DAW export of ``apply``; validated before it is returned."""
     _check_context(previous, verified, apply)
     request, action = verified.request, apply.admitted.action
+    if previous.equalization is not None or not isinstance(action.operation, SetTrackGain):
+        raise ValueError("native DAW EQ is not supported")
     receipt = ExecutionReceipt(
         request.execution_id,
         action.action_id,
@@ -99,6 +104,8 @@ def validate_daw_execution(
     _check_context(previous, verified, apply)
     require_instance(receipt, ExecutionReceipt, "receipt")
     request, action = verified.request, apply.admitted.action
+    if previous.equalization is not None or not isinstance(action.operation, SetTrackGain):
+        raise ValueError("native DAW EQ is not supported")
     if receipt.status is not ExecutionStatus.CANDIDATE_READY:
         raise ValueError("a DAW execution receipt is CANDIDATE_READY only after a verified import")
     if (receipt.execution_id, receipt.action_id, receipt.candidate_revision) != (

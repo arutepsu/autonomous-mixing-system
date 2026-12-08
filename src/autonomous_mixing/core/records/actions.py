@@ -11,6 +11,7 @@ from enum import Enum
 
 from autonomous_mixing.core.records.artifacts import AudioArtifact
 from autonomous_mixing.core.records.daw_binding import DawFaderReading, DawTrackBinding
+from autonomous_mixing.core.records.equalization import SetTrackBellEq
 from autonomous_mixing.core.records.identifiers import (
     ActionId,
     ArtifactId,
@@ -41,13 +42,13 @@ class Action:
     action_id: ActionId
     project_id: ProjectId
     expected_revision: Revision
-    operation: SetTrackGain
+    operation: SetTrackGain | SetTrackBellEq
 
     def __post_init__(self) -> None:
         require_instance(self.action_id, ActionId, "Action.action_id")
         require_instance(self.project_id, ProjectId, "Action.project_id")
         require_instance(self.expected_revision, Revision, "Action.expected_revision")
-        require_instance(self.operation, SetTrackGain, "Action.operation")
+        require_instance(self.operation, (SetTrackGain, SetTrackBellEq), "Action.operation")
 
 
 class ExecutionStatus(Enum):

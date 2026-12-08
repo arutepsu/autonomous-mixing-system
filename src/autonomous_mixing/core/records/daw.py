@@ -6,7 +6,7 @@ coordinator-integration plan), so ``ProjectState`` can hold DAW parameter state 
 
 from dataclasses import dataclass
 
-from autonomous_mixing.core.records.actions import Action
+from autonomous_mixing.core.records.actions import Action, SetTrackGain
 from autonomous_mixing.core.records.daw_binding import DawFaderReading, DawTrackBinding
 from autonomous_mixing.core.records.identifiers import Revision
 from autonomous_mixing.core.records.invariants import (
@@ -44,6 +44,8 @@ class DawGainResolution:
 
     def __post_init__(self) -> None:
         require_instance(self.action, Action, "DawGainResolution.action")
+        if not isinstance(self.action.operation, SetTrackGain):
+            raise ValueError("DawGainResolution supports gain only")
         require_instance(self.state, DawTrackState, "DawGainResolution.state")
         require_instance(self.observed_fader, DawFaderReading, "DawGainResolution.observed_fader")
         binding = self.state.binding

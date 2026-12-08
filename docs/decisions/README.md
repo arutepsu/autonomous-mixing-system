@@ -73,6 +73,8 @@ One file per decision, named `NNNN-short-title.md`. Accepted ADRs are not edited
 | [060](0060-partial-masking-reporting-activation.md) | Partial masking reporting activation (P2: run file, stored selection and packet 8) | 2026-12-07 | Proposed; run-file schema 6, selection frozen in stored definitions, packet 8 section, legacy and diagnosis preserved |
 | [061](0061-narrow-record-codec-default-omission.md) | Narrow record-codec default omission for allowlisted trailing fields | 2026-12-07 | Proposed; bounded-EQ E2a mechanism; E2b addendum lists the six trailing EQ fields; gain-only encodings byte-identical, no store schema bump |
 
+| [062](0062-offline-single-slot-bell-eq.md) | Offline single-slot bell EQ execution | 2026-12-07 | Proposed; E2c, exact slot replacement, gain/EQ preservation, native and pre-E2d provider refusals |
+
 ## Template
 
 ```markdown
@@ -83,3 +85,9 @@ One file per decision, named `NNNN-short-title.md`. Accepted ADRs are not edited
 - Consequences:
 - Supersedes: (optional)
 ```
+
+- [ADR-063: Bounded single-slot EQ agent interface](0063-bounded-eq-agent-interface.md) — Proposed; E2d.
+
+- [ADR-064: Verified-file descriptive band-spectrum observations](0064-file-band-spectrum-observations.md) — Proposed; E2e.
+
+- [ADR-065: Owned audited offline gain/EQ runtime](0065-owned-offline-eq-runtime.md) — Proposed; E2f.

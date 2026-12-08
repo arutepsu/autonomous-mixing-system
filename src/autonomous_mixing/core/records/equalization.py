@@ -7,8 +7,7 @@ types, finiteness, positive centre frequency and Q only: Nyquist, the configured
 to admission and preflight. Bounds are configuration, not scientifically established ranges, and no minimum step,
 quantization or prescribed correction is implied. Native DAW EQ is out of scope (E4).
 
-The ``Action`` operation union is not widened here: until consumers dispatch explicitly on the operation type (E2c),
-``Action`` accepts ``SetTrackGain`` only, so no gain-only consumer can receive an EQ operation.
+The Action operation union includes EQ from E2c; gain-only device/provider paths explicitly refuse it.
 """
 
 from dataclasses import dataclass
@@ -38,6 +37,11 @@ class SetTrackBellEq:
         _require_positive(self.centre_frequency_hz, "SetTrackBellEq.centre_frequency_hz")
         require_finite(self.gain_db, "SetTrackBellEq.gain_db")
         _require_positive(self.q, "SetTrackBellEq.q")
+
+    @property
+    def setting(self) -> "BellEqSetting | None":
+        """The normalized slot: zero gain clears rather than storing an identity filter."""
+        return None if self.gain_db == 0 else BellEqSetting(self.centre_frequency_hz, self.gain_db, self.q)
 
 
 @dataclass(frozen=True)
@@ -116,6 +120,14 @@ class BellEqBounds:
         for name, low, high in (("hz", low_hz, high_hz), ("db", low_db, high_db), ("q", low_q, high_q)):
             if low > high:
                 raise ValueError(f"BellEqBounds.minimum_{name} {low} exceeds maximum_{name} {high}")
+
+    def contains(self, operation: SetTrackBellEq) -> bool:
+        """Exact inclusive parameter membership; no repair or minimum step."""
+        return (
+            self.minimum_hz <= operation.centre_frequency_hz <= self.maximum_hz
+            and self.minimum_db <= operation.gain_db <= self.maximum_db
+            and self.minimum_q <= operation.q <= self.maximum_q
+        )
 
 
 @dataclass(frozen=True)

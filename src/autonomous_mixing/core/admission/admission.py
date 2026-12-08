@@ -11,6 +11,7 @@ from autonomous_mixing.core.records.admission import (
     TrackGainPermission,
 )
 from autonomous_mixing.core.records.decision import ACTION_PROPOSALS, DecisionResponse
+from autonomous_mixing.core.records.equalization import SetTrackBellEq
 from autonomous_mixing.core.records.identifiers import TrackId
 from autonomous_mixing.core.records.invariants import require_instance
 
@@ -51,11 +52,21 @@ def admit_action(request: ActionAdmissionRequest) -> AdmissionResult:
     if not isinstance(decision.outcome, ACTION_PROPOSALS):
         return reject(AdmissionRejectionCode.NOT_AN_ACTION, "the decision does not propose an action")
     action = decision.outcome.action
-    operation = action.operation  # SetTrackGain is the only operation type (enforced by Action)
+    operation = action.operation
 
     target = operation.track_id
     if target in decision_request.context.protected_track_ids:
         return reject(AdmissionRejectionCode.PROTECTED_TRACK, f"track {target} is protected by the producer context")
+
+    if isinstance(operation, SetTrackBellEq):
+        if decision_request.state.daw is not None:
+            return reject(AdmissionRejectionCode.UNSUPPORTED_OPERATION, "native DAW EQ is not supported")
+        permission = next((p for p in policy.eq_permissions if p.track_id == target), None)
+        if permission is None:
+            return reject(AdmissionRejectionCode.NO_EQ_PERMISSION, f"policy grants no EQ permission for track {target}")
+        if not permission.bounds.contains(operation):
+            return reject(AdmissionRejectionCode.OUT_OF_BOUNDS, "bell parameters lie outside the permitted ranges")
+        return AdmittedAction(action, policy.reference)
 
     permission = _gain_permission_for(policy, target)
     if permission is None:

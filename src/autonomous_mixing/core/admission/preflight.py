@@ -8,6 +8,7 @@ service must establish those immediately before processing and recheck state bef
 """
 
 from autonomous_mixing.core.admission.admission import admit_action
+from autonomous_mixing.core.records.actions import SetTrackGain
 from autonomous_mixing.core.records.admission import (
     ActionAdmissionRequest,
     ExecutionRequest,
@@ -18,6 +19,7 @@ from autonomous_mixing.core.records.admission import (
     RejectedAction,
 )
 from autonomous_mixing.core.records.artifacts import ArtifactKind, AudioArtifact
+from autonomous_mixing.core.records.equalization import SetTrackBellEq
 from autonomous_mixing.core.records.invariants import require_instance
 from autonomous_mixing.core.records.rendering import RenderPlan
 
@@ -30,7 +32,7 @@ def preflight_execution(request: ExecutionRequest) -> PreflightResult:
     """Check an execution request's metadata in a fixed order; the first failure wins.
 
     1. rerun admission now (an earlier admission is not a capability token); 1a. no DAW parameter state
-    (ADR-035); 1b. no EQ state (bounded-EQ E2b staging boundary, replaced in E2c); 2. workspace identity;
+    (ADR-035); 1b. a configured EQ rendering rule and below-Nyquist settings; 2. workspace identity;
     3. new candidate revision and IDs disjoint from current audio and fixed baselines; 4. recipe equals
     the snapshot inventory and bindings cover it exactly with matching STEM members; 5. selected mix is a
     MIX member with exactly the recipe contributors; 6. explicit target gain state; 7. identical
@@ -61,13 +63,15 @@ def preflight_execution(request: ExecutionRequest) -> PreflightResult:
     if state.daw is not None:
         return reject(PreflightCode.DAW_CONTROLLED_STATE, "the state holds DAW parameter state; use the DAW path")
 
-    # 1b. STAGING BOUNDARY (bounded-EQ plan E2b; E2c replaces it with supported EQ execution): the gain-only
-    # renderer and derivation would drop EQ, so an EQ-bearing state is refused rather than silently changed.
-    if state.equalization is not None:
-        return reject(
-            PreflightCode.UNSUPPORTED_EQ_STATE,
-            "the state carries EQ, which the gain-only execution path cannot preserve",
-        )
+    operation = action.operation
+    settings = () if state.equalization is None else tuple(t.setting for t in state.equalization.tracks)
+    if (settings or isinstance(operation, SetTrackBellEq)) and request.processing_spec.eq_rule is None:
+        return reject(PreflightCode.UNSUPPORTED_EQ_STATE, "EQ requires the configured bell rendering rule")
+    frequencies = [s.centre_frequency_hz for s in settings]
+    if isinstance(operation, SetTrackBellEq):
+        frequencies.append(operation.centre_frequency_hz)
+    if any(f >= request.render_spec.sample_rate_hz / 2 for f in frequencies):
+        return reject(PreflightCode.UNSUPPORTED_PARAMETER, "bell centre frequency must be below Nyquist")
 
     # 2. logical workspace assignment
     if request.workspace.execution_id != execution_id:
@@ -169,7 +173,7 @@ def preflight_execution(request: ExecutionRequest) -> PreflightResult:
             candidate=candidate,
             target_track_id=target,
             fixed_target_input=fixed_input,
-            requested_gain_db=action.operation.value_db,
+            requested_gain_db=operation.value_db if isinstance(operation, SetTrackGain) else target_gain.gain_db,
             current_stems=tuple(current_stems),
             target_current_artifact_id=target_stem.artifact_id,
             current_mix_artifact_id=mix.artifact_id,
@@ -177,5 +181,12 @@ def preflight_execution(request: ExecutionRequest) -> PreflightResult:
             render_spec=request.render_spec,
             processing_spec=request.processing_spec,
             workspace=request.workspace,
+            target_eq=(
+                operation.setting
+                if isinstance(operation, SetTrackBellEq)
+                else next((t.setting for t in state.equalization.tracks if t.track_id == target), None)
+                if state.equalization is not None
+                else None
+            ),
         )
     )
