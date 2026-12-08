@@ -92,7 +92,16 @@ SYSTEM = (
 
 
 # Old SYSTEM/PROMPT remain literal and byte-identical. Only the EQ interface uses these minimal wording changes.
-EQ_PROMPT = VersionRef("autonomous_mixing.claude_prompt", "8")
+# EQ prompt 8 (ADR-063) was these three replacements alone; it is a historical condition (HT04) and is not rebuilt here.
+# Prompt 9 (2026-12-08 stopping/absolute-gain clarification) adds STOP_CLARIFICATION after the absolute-gain sentence.
+EQ_PROMPT = VersionRef("autonomous_mixing.claude_prompt", "9")
+STOP_CLARIFICATION = (
+    "To keep the current state, choose no_change. For set_track_gain, the relative change is gain_db minus "
+    "current_application_gain_db: setting gain_db to 0 resets application gain to zero and is not a keep-state command "
+    "unless it is already zero. An exact repeat of the current application gain remains a valid no-movement proposal; "
+    "do not describe a different absolute setting as no movement."
+)
+_ABSOLUTE_GAIN = "set_track_gain gain_db is absolute application gain, not a delta or normalized fader. "
 EQ_SYSTEM = (
     SYSTEM.replace("is a reversible gain trial", "is a reversible gain or bell-EQ trial")
     .replace("Advertised gain controls and bounds", "Advertised gain and bell-EQ controls and bounds")
@@ -100,6 +109,7 @@ EQ_SYSTEM = (
         "that the gain moves each numerical relationship",
         "that the proposed operation moves each numerical relationship",
     )
+    .replace(_ABSOLUTE_GAIN, _ABSOLUTE_GAIN + STOP_CLARIFICATION + " ")
 )
 
 

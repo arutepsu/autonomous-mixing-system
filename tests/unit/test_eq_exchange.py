@@ -45,7 +45,7 @@ def test_eq_exchange_survives_reopen_and_replays_without_a_second_send(tmp_path)
         record.request.packet.schema.version,
         record.request.prompt.version,
         record.request.response_schema.version,
-    ) == ("9", "8", "5")
+    ) == ("9", "9", "5")  # prompt 9 since the 2026-12-08 stopping clarification; prompt 8 is the HT04 condition
     store.close()
     reopened = SqliteDecisionExchangeStore.open(path, run_id=s.run_id, max_record_bytes=1 << 22)
     try:
@@ -53,6 +53,33 @@ def test_eq_exchange_survives_reopen_and_replays_without_a_second_send(tmp_path)
         assert again == result and len(t.calls) == 1
         with pytest.raises(ValueError):
             maker(reopened, None, t).decide(s)
+        assert len(t.calls) == 1
+    finally:
+        reopened.close()
+
+
+def test_recorded_prompt8_eq_exchange_stays_readable_but_is_never_replayed_or_resent(tmp_path, monkeypatch):
+    """Compatibility (2026-12-08): an exchange recorded under the historical EQ prompt 8 is not rebuilt by prompt 9.
+
+    The stored record keeps its own labels and raw text; the current adapter refuses to revalidate it and sends
+    nothing. Historical verification needs the recorded source commit, not this builder."""
+    import autonomous_mixing.adapters.decision_agent.prompt as prompt_module
+    from autonomous_mixing.core.records.identifiers import VersionRef
+
+    r, s, context = inputs()
+    t = Transport(received(json.dumps(proposal(built(s, context).packet))))
+    path = tmp_path / "eq-prompt8-audit.sqlite"
+    store = SqliteDecisionExchangeStore.create(path, s.run_id, max_record_bytes=1 << 22)
+    with monkeypatch.context() as patch:
+        patch.setattr(prompt_module, "EQ_PROMPT", VersionRef("autonomous_mixing.claude_prompt", "8"))
+        assert isinstance(maker(store, context, t).decide(s), Success)
+    store.close()
+    reopened = SqliteDecisionExchangeStore.open(path, run_id=s.run_id, max_record_bytes=1 << 22)
+    try:
+        record = reopened.read(call_key_of(s)).record
+        assert record.request.prompt.version == "8" and record.completion is not None
+        with pytest.raises(ValueError, match=r"claude_prompt@8.*claude_prompt@9 .*does not revalidate"):
+            maker(reopened, eq_interface_of(r), t).decide(s)
         assert len(t.calls) == 1
     finally:
         reopened.close()

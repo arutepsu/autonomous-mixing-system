@@ -93,7 +93,8 @@ def test_legacy_requests_system_and_response4_are_byte_identical():
 def test_packet9_has_exact_eq_controls_settings_and_versions():
     _, s, context = inputs()
     req = built(s, context)
-    assert (req.packet.schema.version, req.prompt.version, req.response_schema.version) == ("9", "8", "5")
+    # Prompt 8 was the HT04 EQ condition; the 2026-12-08 stopping clarification is prompt 9 (packet 9, response 5 kept).
+    assert (req.packet.schema.version, req.prompt.version, req.response_schema.version) == ("9", "9", "5")
     data = json.loads(req.packet.payload)
     control = data["actions"]["set_track_bell_eq"][0]
     assert control["centre_frequency_hz"] == [40.0, 12000.0]
@@ -237,6 +238,74 @@ def test_history_and_current_settings_describe_the_absolute_slot():
     assert settings == [{"centre_frequency_hz": 1000.0, "gain_db": 3.0, "q": 1.0}]
     action = data["history"][0]["outcome"]["action"]
     assert action["operation"] == "set_track_bell_eq" and action["gain_db"] == 3.0
+
+
+# --- stopping versus absolute gain (2026-12-08 specification, sections 3 and 5) -----------------------------------------
+
+# The approved specification text, written out independently of the production constant.
+STOP_CLARIFICATION = (
+    "To keep the current state, choose no_change. For set_track_gain, the relative change is gain_db minus "
+    "current_application_gain_db: setting gain_db to 0 resets application gain to zero and is not a keep-state command "
+    "unless it is already zero. An exact repeat of the current application gain remains a valid no-movement proposal; "
+    "do not describe a different absolute setting as no movement."
+)
+# Captured before the prompt-9 edit with the fixed identities of ``built`` (exchange id, UTC, config).
+EQ_PINS = {
+    "prompt8_system": "ff9a02636f05b09d541ca862c6c3fb72226a6e90036de550673b499c0b449246",
+    "packet9_payload": "ca91a03b1ce312da2074426edbb7fb02e10b50141a398a31bfed420b7b9a5f8a",
+    "response5_output_config": "3f944eb124c9f02ab0899473576187df946363bcb35936f762c3790ad04fd821",
+    "prompt8_request": "5ce72d60f343f3b256045f6e23bd0b821c71305859bcaa5ea3334195ef2c0cd0",
+}
+
+
+def _sha(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def test_outgoing_eq_request_carries_the_stopping_clarification_under_prompt9():
+    _, s, context = inputs()
+    req = built(s, context)
+    system = json.loads(req.request_text)["system"]
+    assert system.count(STOP_CLARIFICATION) == 1
+    assert (
+        "set_track_gain gain_db is absolute application gain, not a delta or normalized fader. " + STOP_CLARIFICATION
+        in system
+    )
+    assert (req.prompt.name, req.prompt.version) == ("autonomous_mixing.claude_prompt", "9")
+    assert STOP_CLARIFICATION not in SYSTEM
+
+
+def test_clarification_is_the_only_eq_change_and_packet_and_schema_bytes_stay():
+    _, s, context = inputs()
+    req = built(s, context)
+    body = json.loads(req.request_text)
+    assert _sha(body["system"].replace(STOP_CLARIFICATION + " ", "", 1)) == EQ_PINS["prompt8_system"]
+    assert _sha(req.packet.payload) == EQ_PINS["packet9_payload"]
+    output_config = json.dumps(body["output_config"], sort_keys=True, separators=(",", ":"))
+    assert _sha(output_config) == EQ_PINS["response5_output_config"]
+    assert (req.packet.schema.version, req.response_schema.version) == ("9", "5")
+    # The intentional prompt edit changes the complete request and its hash; nothing else is demanded identical.
+    assert _sha(req.request_text) != EQ_PINS["prompt8_request"] and req.request_sha256 == _sha(req.request_text)
+
+
+@pytest.mark.parametrize("current", [-1.5, 1.5])
+def test_response5_accepts_an_absolute_zero_gain_reset_from_a_nonzero_gain(current):
+    """Existing behaviour: zero stays a valid absolute set_track_gain value; it is not mapped to no_change."""
+    from test_exploratory_core import explore
+
+    r = configured()
+    h = harness(explore(current), no_change, analysis=(1.5, 1.4), request=r)
+    h.run()
+    s = h.decider.situations[1]
+    assert s.state.processing.track_gains[0].gain_db == current
+    context = eq_interface_of(r)
+    req = built(s, context)
+    body = proposal(req.packet, "set_track_gain")
+    body["action"]["gain_db"] = 0.0
+    result = parsed(body, req, s, context)
+    assert isinstance(result, Success), result
+    outcome = result.value.decision.outcome
+    assert type(outcome).__name__ == "ProposeExploratoryAction" and outcome.action.operation.value_db == 0.0
 
 
 def test_packet_size_is_bounded_without_truncating_observations():

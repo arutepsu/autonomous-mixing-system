@@ -113,6 +113,80 @@ def test_eq_noop_review_can_finish_with_attempt_budget_exhausted():
     assert len(h.renderer.requests) == 2
 
 
+# --- stopping versus absolute gain (2026-12-08 specification, section 4) ------------------------------------------------
+# Scripted controls that pin EXISTING behaviour: they passed before the prompt-9 wording change and test software
+# semantics only, never that a model follows the wording. A retained nonzero EQ slot is present in every row.
+
+
+def _gain(state):
+    return state.processing.track_gains[0].gain_db
+
+
+def _slot(state):
+    return None if state.equalization is None else state.equalization.tracks[0].setting
+
+
+def _prepared(current):
+    """Retain the EQ slot, then (for a nonzero current gain) a gain edit, so the decision under test sees both."""
+    return (eq(),) if current == 0.0 else (eq(), explore(current))
+
+
+@pytest.mark.parametrize(
+    "current,target",
+    [(-1.5, 0.0), (1.5, 0.0), (-1.5, -2.5), (1.5, 2.5)],
+    ids=["reset-up-from-negative", "reset-down-from-positive", "additional-cut", "additional-boost"],
+)
+def test_different_absolute_gain_renders_as_absolute_and_keeps_eq(current, target):
+    setup = _prepared(current)
+    h = harness(*setup, explore(target), no_change, analysis=(1.5, 1.4, 1.3, 1.2),
+                request=configured(max_decision_calls=4, max_attempts=3))  # fmt: skip
+    report = h.run()
+    asked = h.decider.situations[len(setup)].state
+    assert (_gain(asked), _slot(asked)) == (current, SETTING)
+    assert len(h.renderer.requests) == len(setup) + 1
+    plan = h.renderer.requests[-1].plan
+    # Absolute, not a delta: a delta reading would render current + target (for example -1.5 instead of 0).
+    assert plan.requested_gain_db == target and plan.target_eq == SETTING
+    final = report.authoritative.state
+    assert (_gain(final), _slot(final)) == (target, SETTING)
+    assert report.authoritative.sequence == len(setup) + 1
+    assert report.final_run.termination_reason is R.NO_CHANGE_PROPOSED
+
+
+@pytest.mark.parametrize("current", [-1.5, 0.0], ids=["repeat-negative", "repeat-zero"])
+def test_exact_repeat_of_current_gain_is_the_existing_stop_without_render(current):
+    from test_coordinator import payloads
+
+    from autonomous_mixing.core.records.feedback import DecisionFeedback
+
+    setup = _prepared(current)
+    h = harness(*setup, explore(current), analysis=(1.5, 1.4, 1.3),
+                request=configured(max_decision_calls=4, max_attempts=3))  # fmt: skip
+    report = h.run()
+    assert len(h.renderer.requests) == len(setup)
+    assert report.final_run.termination_reason is R.EXPLORATORY_GAIN_UNCHANGED
+    assert payloads(report, DecisionFeedback)[-1].outcome.reason_code == "gain_unchanged"
+    final = report.authoritative.state
+    assert (_gain(final), _slot(final)) == (current, SETTING)
+    assert report.authoritative.sequence == len(setup)
+
+
+@pytest.mark.parametrize(
+    "choice,reason",
+    [(no_change, R.NO_CHANGE_PROPOSED), (abstain(AbstentionReason.NO_JUSTIFIED_ACTION), R.NO_JUSTIFIED_ACTION)],
+    ids=["no_change", "abstain-control"],
+)
+def test_keep_state_choices_keep_nonzero_gain_and_eq_without_render(choice, reason):
+    setup = _prepared(-1.5)
+    h = harness(*setup, choice, analysis=(1.5, 1.4, 1.3), request=configured(max_decision_calls=4, max_attempts=3))
+    report = h.run()
+    assert len(h.renderer.requests) == len(setup)
+    assert report.final_run.termination_reason is reason
+    final = report.authoritative.state
+    assert (_gain(final), _slot(final)) == (-1.5, SETTING)
+    assert report.authoritative.sequence == len(setup)
+
+
 def test_uncertain_render_restores_last_retained_eq():
     from test_coordinator import Renderer
 

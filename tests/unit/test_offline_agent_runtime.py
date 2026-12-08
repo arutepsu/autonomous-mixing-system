@@ -219,6 +219,29 @@ def test_prepared_run_reopens_for_inspection_without_starting(tmp_path):
     assert not t.calls and t.closed == 0
 
 
+def test_prompt8_bound_run_is_refused_on_reopen_and_its_files_stay_unchanged(tmp_path, monkeypatch):
+    """Compatibility (2026-12-08): a run frozen with the historical EQ prompt 8 (as in HT04) cannot be reopened through
+    the prompt-9 builder; reopen refuses before any provider transport exists and alters no stored byte."""
+    import hashlib
+
+    import autonomous_mixing.adapters.decision_agent.prompt as prompt_module
+    from autonomous_mixing.core.records.identifiers import VersionRef
+
+    f, r = setup(tmp_path)
+    t = Transport(["no_change"])
+    with monkeypatch.context() as patch:
+        patch.setattr(prompt_module, "EQ_PROMPT", VersionRef("autonomous_mixing.claude_prompt", "8"))
+        with create(tmp_path, r, f, t) as runtime:
+            runtime.start()
+            assert runtime.request.provider_binding.prompt.version == "8"
+    run = tmp_path / "run"
+    before = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in run.iterdir() if p.is_file()}
+    with pytest.raises(ValueError, match="differs from frozen run binding"):
+        OfflineAgentRuntime.reopen(run)
+    assert {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in run.iterdir() if p.is_file()} == before
+    assert len(t.calls) == 1
+
+
 def test_gain_only_comparison_keeps_same_interface(tmp_path):
     f, r = setup(tmp_path)
     r = replace(

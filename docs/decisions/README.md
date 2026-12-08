@@ -86,7 +86,7 @@ One file per decision, named `NNNN-short-title.md`. Accepted ADRs are not edited
 - Supersedes: (optional)
 ```
 
-- [ADR-063: Bounded single-slot EQ agent interface](0063-bounded-eq-agent-interface.md) — Proposed; E2d.
+- [ADR-063: Bounded single-slot EQ agent interface](0063-bounded-eq-agent-interface.md) — Proposed; E2d; 2026-12-08 addendum: EQ prompt 9 stopping clarification.
 
 - [ADR-064: Verified-file descriptive band-spectrum observations](0064-file-band-spectrum-observations.md) — Proposed; E2e.
 
