@@ -1,20 +1,78 @@
 % !TEX root = ../thesis.tex
 \chapter{Evaluation Methodology}
 \label{ch:evaluation}
-% Sources: docs/research/methodology.md, docs/research/dataset-plan.md, ADR-008, ADR-010, SR-01 to SR-10.
+% Sources: docs/research/methodology.md, docs/research/dataset-plan.md, ADR-008, ADR-010, SR-01 to SR-10,
+% docs/research/2026-12-04-project-checkpoint-and-february-plan.md, the HT01/HT02 trial reports and the
+% study archive house-mixing-study-v001 (evaluation/ and live/ folders).
 % Freeze the criteria in this chapter before the main evaluation (SR-02, SR-03).
+% Status 2026-12-04: sections eval-dataset to eval-development describe procedures actually used in the
+% development experiments; sec:eval-final describes the proposed final comparison, which has not been run.
+% Update 2026-12-08: HT04 (bounded EQ pilot, protocol eq-study-v001, 30 runs) added from
+% evaluation/eq-study-v001/results-v001 and independent-review-v001. The 2026-12-04 statement that the feedback
+% extension is not implemented is superseded for the offline gain/EQ route (sec:eval-final).
+% Update 2026-12-08 (second): HT02 paired native feedback comparison (live/HT02/feedback-comparison-001, 7 December)
+% added as sec:eval-ht02-feedback; the earlier statement that no live FL run used feedback is corrected.
 
-\section{Dataset and Controlled Defect Injection}
+This chapter separates two kinds of evaluation work. The \emph{development experiments} HT01, HT02 and HT03, together with the proposal-only E2 batches, the paired HT02 feedback comparison and the HT04 bounded-EQ pilot, have been carried out; their procedures are described in \autoref{sec:eval-development} and their results in \autoref{ch:results}. They were used to build, debug and question the system on known material. The \emph{final comparison} of the four conditions B0--B3 on held-out material is proposed but has not been run (\autoref{sec:eval-final}). No result of the development experiments is a held-out validation result.
+
+\section{Dataset and Prepared Conditions}
 \label{sec:eval-dataset}
-\todo{Self-created projects, injection protocol, calibration and evaluation splits.}
+
+\paragraph{Planned dataset.} The research design calls for self-created multitrack projects from three genre groups, divided into a calibration split and an evaluation split, with all variants of one project in the same split. Defects are injected into real stems in a controlled and documented way (ADR-008), and thresholds are frozen on calibration data before the evaluation split is used (SR-02).
+
+\paragraph{Material used so far.} HT01--HT03 used three house projects created by the thesis author, grouped in one study archive (\texttt{house-mixing-study-v001}). HT01 and HT02 are closely related; HT03 is a richer project with six tracks (Kick, Bass, Snare, Hat, Synth, FX) and a master. HT04 used a fourth composition by the author in the same archive, with eight processed stems; the author declared the samples used as CC0. All four are \emph{development} cases. No calibration/evaluation split has yet been applied, and no project has been reserved as held-out material. Sample-licence metadata is incomplete for some sounds.
+
+\paragraph{Condition preparation.} In HT01--HT03 the prepared conditions were not produced by programmatic defect injection into stems. The author prepared them inside FL Studio by changing the Bass level of an approved reference mix and exporting all tracks natively: a Bass-up and a Bass-down variant with a nominal offset of 3\,dB, an unchanged variant identical in setting to the reference, and in HT03 additionally a small-offset variant with a nominal $-1$\,dB. The measured offsets differ slightly from the nominal values (for example $-2.938$\,dB and $+3.005$\,dB in HT03) and are reported as measured. In HT03 all first exports exceeded the master headroom guard; before any request was prepared, the projects were re-exported after a common output adjustment, and the requests use the third export version. Variants of one composition are not independent songs. Because the author prepared the conditions, the preparer knew which condition each neutral case identifier stood for.
+
+\paragraph{HT04 injected conditions.} HT04 was the first experiment with programmatic injection (ADR-008). The owner-approved balance of the processed stems served as the reference, and four of the five cases were derived from it with the same bell filter used by the runtime: $+6$\,dB and $-6$\,dB at Q~1 and Q~3, each applied to one stem drawn from the two editable stems (Bass, Pluck). Each centre frequency was drawn log-uniformly between 80 and 8000\,Hz. The fifth case is the unchanged reference. A private seed, whose SHA-256 was published before any draw, determined targets, frequencies and case order. No draw was repeated or replaced. One common trim of $-5.91$\,dB was applied to every stem of every case so that each starting mix lay below the runtime peak guard; relative stem levels were unchanged. A nominal $\pm 6$\,dB is the gain at the bell centre, not a change of whole-stem level: the measured full-clip RMS change of the target stem was $-0.09$, $-0.01$, $+0.88$ and $+0.84$\,dB in the four injected cases.
 
 \section{Hidden Evaluation Reference}
 \label{sec:eval-hidden}
-\todo{What is hidden from the runtime, how it is stored and when it is joined with run records.}
+
+The approved reference exports and the mapping from neutral case identifiers to conditions are kept in a private part of the study archive, outside every runtime input root. Runtime inputs are neutral copies of the exported \ac{WAV} files under neutral names; source file names, project files and the reference stay outside the audio root that the run configuration names. The producer intent supplied to the agent was direction-neutral: it allowed an increase, a decrease, no change or abstention, and it did not state a target balance.
+
+The reference was joined with run records only after the execution evidence had been frozen and its hashes verified. In HT03, predictions derived from the private reference were pinned by hash before dispatch, the five responses were frozen and hashed after dispatch, and scoring was performed afterwards. The study scripts that dispatched requests did not read the evaluation key.
+
+In HT04, the reference stems, injection parameters and scoring support were stored in a private key whose SHA-256 was committed in the run packages before any call. The dispatcher received only neutral case inputs and an output folder per run. All responses, traces and selected final states were verified and frozen by hash before the scorer checked the key hash and read the key. These steps are recorded in order with hashes. They show consistency of the records; they do not technically prevent access.
+
+Two limits remain. First, the preparer of the conditions also prepared and reviewed the runs, so the boundary protects the runtime, not the investigator. Second, the research log records incidents on 29 November and 1 December 2026 in which private preparation details were shown to the assistant during diagnosis and review work; the log states that none of this information entered a run configuration, packet or prompt. These are reported as threats to validity (\autoref{sec:eval-threats}).
 
 \section{Measures}
 \label{sec:eval-measures}
-\todo{Reported measures, which of them the decision process or verification can see, and loudness control (D9).}
+
+The following measures were actually used in HT01--HT03 and the HT02 feedback comparison. \autoref{tab:eval-measures} states which of them the runtime could see. HT04 used spectral measures, described with its procedure in \autoref{sec:eval-ht04}.
+
+\begin{description}
+	\item[Technical outcome] the terminal run outcome and every verification check (target, improvement, guards) as computed by the system (\autoref{sec:impl-verification}).
+	\item[Execution facts] commanded and read-back fader positions, achieved fader change, exported file format and hashes.
+	\item[Reference level error] the signed difference between the whole-clip sample RMS level of the Bass stem and that of the reference Bass stem, in dB, without loudness normalization. It is computed for the starting state and, in HT02, for the exported candidate. For HT03, where nothing was executed, the \emph{projected} error is the starting error plus the proposed gain, which is exact arithmetic for a linear stem gain but not a measured export.
+	\item[Direction agreement] whether the sign of a proposed change agrees with the sign of the change that would restore the reference level; a zero change agrees with no sign.
+	\item[Alternative-explanation predictions] in HT03, two simple predictions frozen before dispatch: \emph{H-step}, a change of 1.5\,dB that moves Bass towards the Kick RMS level, which fitted all three live HT02 choices; and \emph{H-null}, a formal no-change outcome.
+	\item[Reasoning ratings] four descriptive items, frozen during the E2 experiments, applied to each rationale: numerical consistency, separation of measurement from unsupported musical claims, a stated reason for direction and amount, and whether guard outcomes are presented as predictions rather than certainties. Each item is rated ``issue present'' or ``no issue observed'' with an exact excerpt. Ratings are made by one unblinded rater and are not summed.
+	\item[Cost] provider input and output tokens per call, call duration and active run time as recorded. Monetary cost was not recorded.
+	\item[Listening] informal, non-blind remarks by the owner after some live trials. No controlled, level-matched or blinded listening assessment was conducted.
+\end{description}
+
+\begin{table}[htb]
+	\centering
+	\small
+	\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.33\textwidth}>{\raggedright\arraybackslash}p{0.28\textwidth}>{\raggedright\arraybackslash}p{0.31\textwidth}@{}}
+		\toprule
+		Measure & Visible at runtime & Used for \\
+		\midrule
+		Bass, Kick and master levels & yes (agent and guards) & decision input, guards \\
+		Technical verification checks & yes & retention or rejection \\
+		Reference level error & no & post-hoc description \\
+		Direction agreement, H-step, H-null & no & post-hoc description \\
+		Reasoning ratings & no & post-hoc description \\
+		Owner listening remarks & no & informal observation \\
+		\bottomrule
+	\end{tabular}
+	\caption{Measures used in the development experiments and their visibility to the runtime.}
+	\label{tab:eval-measures}
+\end{table}
+
+The reference level error is not independent of the runtime measures in the sense of SR-03: it uses the same RMS metric family that the agent saw, applied to a hidden target. It describes how far a level moved towards one approved setting. It does not measure perceived balance or mix quality, and it rewards a change only by its distance to one reference setting.
 
 \subsection{Directional masking case study}
 \label{sec:eval-masking-case}
@@ -26,10 +84,167 @@ Analytical fixtures will first check the estimator against known inputs, includi
 
 A separate, level-matched listening comparison will examine the audibility of each part and any perceived change in mix balance. Where feasible, the listening order will be varied and condition labels concealed. The objective estimates and the listening observations will be reported separately because objective masking measures have shown limited agreement with perceived masking in multitrack mixes~\cite{Hafezi2015}. Listening observations from a single mix will be treated as case-study evidence.
 
-\section{Experimental Procedure}
-\label{sec:eval-procedure}
-\todo{Conditions B0--B3, repeated trials (D8), budgets and the frozen configuration.}
+\paragraph{Status at the checkpoint.} The paragraphs above state the plan as written before implementation. Parts of it have since been carried out. The margin calculation and a front end following the ISO \texttt{dist10} implementation of MPEG-1 psychoacoustic model~2 are implemented (\autoref{sec:impl-measurement}). Numerical control signals and a comparison with an independent C build of the reference on a selected subset have been documented, and descriptive Kick/Bass margins were measured in both directions on five HT01 conditions. These descriptive HT01 measurements are dominated by silent targets and quiet cells and are not ready-made diagnosis criteria. Not yet carried out are the before-and-after comparison around a single gain change, a calibrated decision criterion and the level-matched listening comparison. The case study is therefore still open, and no masking result enters \autoref{ch:results}.
+
+\section{Development Experiments}
+\label{sec:eval-development}
+
+All development experiments followed the same pattern. A plan was written and reviewed, an exact package was prepared (run file, neutral inputs, configuration, pinned hashes of source, lock file, device script and project), and the package was rehearsed offline with a scripted provider and a simulated FL Studio host. Each live or provider step was then authorized separately by the owner and executed once. A failed or unwanted outcome was recorded and not repeated with a new call to obtain a preferred answer. A spent run identifier was never reused.
+
+\subsection{HT01: Engineering Execution}
+\label{sec:eval-ht01}
+
+HT01 tested whether the complete DAW route works on one calibrated insert. The Bass insert of a copy of the HT01 project was calibrated in a separate run (36 probe writes and an exact restoration). The owner then approved an engineering objective and checks: Bass RMS target $\leq -23.16$\,dBFS (the measured starting level minus 0.25\,dB), improvement $\geq 0.25$\,dB, Bass change $\leq 1$\,dB, Kick RMS change $\leq 0.1$\,dB and master sample peak $\leq -1$\,dBFS. For trials 005 and 006 the owner further restricted the action to exactly $-0.5$\,dB on Bass or no action. The amount was prescribed so that the execution path could be tested; HT01 therefore does not test the agent's choice of amount or direction. Trial~006 ran through gates~B (read-only inspection), C (decision and write), D (manual export), and E (continuation and verification).
+
+\subsection{HT02: Live Exploratory Trials}
+\label{sec:eval-ht02}
+
+HT02 tested the agent's own choice of direction and amount in the live route. Three owner-designated starting conditions (Bass-up, Bass-down, unchanged) were each run once. The Bass insert was calibrated twice (version~1 and a wider version~2 range for both cuts and boosts), and the conversion was enabled for production writes only after each calibration was accepted. Each run used guard-only exploratory criteria (Kick RMS change $\leq 0.1$\,dB, master sample peak $\leq -1$\,dBFS), no Bass target and no required improvement, the direction-neutral intent, Bass as the only editable track, a permitted application gain of $-3$ to $+3$\,dB intersected with the calibrated range, and budgets of one decision, one attempt, one write, three recovery operations and 600\,s active time, with no provider retry. The diagnosis ran in screened mode.
+
+After each run, the frozen public packet was given to two deterministic passive policies. The \emph{no-change} policy always keeps the starting state. The \emph{screened-fixed-cut} policy proposes a 0.5\,dB cut of the masker track when the packet contains an eligible screened candidate, and otherwise no change. These policies were chosen after the first HT02 trial, not before. Their outputs were recorded but not executed, so they are passive comparators, not baseline controller runs. Reference level errors were computed after each run.
+
+\subsection{E2: Proposal-Only Batches on HT02}
+\label{sec:eval-e2}
+
+Before the live HT02 trials, three proposal-only batches sent one request per HT02 condition: with an informational interaction hypothesis (v001), without it (v002), and with revised reasoning instructions (prompt~7). Nothing was executed. These batches differ in several elements at once and contain one call per condition, so they support descriptive comparison only. The prompt~7 wording was written after seeing answers to these same cases.
+
+\subsection{HT03: Proposal-Only Challenge}
+\label{sec:eval-ht03}
+
+HT03 asked whether the observations from HT02 hold on a different composition without any execution. Four conditions (Bass-down, Bass-up, unchanged, small offset) were prepared as native exports, measured with the same level and screening configuration, and turned into requests with the unchanged HT02 trial~3 system prompt. All decision options, including no change and abstention, were available in every case; diagnosed proposals were additionally available where the screen produced a candidate. Before dispatch, the requests were rebuilt exactly, 24 scripted parser and gate checks passed, the dispatcher's failure handling was tested with scripted timeouts, overload and truncated or invalid answers, and the H-step and H-null predictions were frozen. One authorized batch then made five calls: the four cases in neutral identifier order, followed by an exact byte-for-byte repeat of the unchanged request. The responses were frozen, reparsed and gate-checked offline before scoring against the private reference. The small-offset case was designed to test the amount only.
+
+\subsection{HT02 Feedback Comparison: One Pass versus Native Feedback}
+\label{sec:eval-ht02-feedback}
+
+On 7 December, one paired live pilot compared two arms on the FL Studio route, with source commit \texttt{d18e36d} (\autoref{sec:impl-iteration}). Both arms started from byte-identical copies of the original starting project of the HT02 unchanged trial, with the same six neutral input files, never from a retained result. The second arm was started only after the first was terminal and its evidence frozen.
+
+\paragraph{Shared settings.} Both arms used:
+\begin{itemize}
+	\item feedback-mode guard-only criteria, with the HT02 guards (Kick RMS change $\leq 0.1$\,dB, master sample peak $\leq -1$\,dBFS);
+	\item screened diagnosis;
+	\item the same direction-neutral intent;
+	\item Bass as the only editable track, with an absolute application gain of $-3$ to $+3$\,dB;
+	\item prompt version~7, packet version~7 and response schema version~4;
+	\item three recovery operations, 600\,s active time and no provider retry.
+\end{itemize}
+
+\paragraph{Arms.}
+\begin{itemize}
+	\item The \emph{one-pass} arm permitted one decision, one attempt and one write.
+	\item The \emph{feedback} arm permitted three decisions and two attempts and writes. After each retained write and the operator's manual export, the next packet carried the fresh export levels and a history entry.
+\end{itemize}
+
+\paragraph{What the pair can show.} The two initial requests differed in budgets, protocol wording, run-local aliases and their order, and invocation time. All differences were recorded before the calls. The pair is therefore not an alias-, order- or budget-controlled experiment, and one pair cannot separate a feedback effect from model variability.
+
+\paragraph{Scoring.} Before the runs, each arm's outcome was defined as its final verified audio, not its termination label. The reference level error was computed afterwards with the same formula as for HT02 (\autoref{sec:eval-measures}). It reused the reference Bass level recorded on 3 December, whose starting audio has the same hash as this pair's baseline. No private audio or case key was reopened. The two passive comparators of \autoref{sec:eval-ht02} were applied to the actual initial packets.
+
+\subsection{HT04: Bounded EQ Pilot}
+\label{sec:eval-ht04}
+
+HT04 asked two questions on one composition. First, does access to one bell equaliser change the distance to the owner's reference compared with gain-only control under the same feedback budget? Second, does a feedback budget change that distance compared with a single decision when both have the equaliser? It also recorded the choices, technical outcomes, failures and costs, including on an unchanged control. The protocol (\texttt{eq-study-v001}, SHA-256 beginning \texttt{10beb9cd}) was approved and frozen before any case was prepared. A dated clarification before dispatch fixed which rejections may be followed by another decision. The software was committed as \texttt{fae5538} before the batch.
+
+\paragraph{Agent, tools and loop.} HT04 used the offline route (\autoref{sec:impl-offline}), not FL Studio. Each round of the control loop:
+\begin{enumerate}
+	\item measured the current accepted state;
+	\item sent one decision packet to the \ac{LLM} decision component (\autoref{sec:impl-agent});
+	\item parsed one proposal and checked it in admission;
+	\item rendered an admitted change offline and measured the new mix;
+	\item applied the technical guard.
+\end{enumerate}
+The requested model was \texttt{claude-sonnet-4-6}, with temperature~0, at most 2048 output tokens per answer and no provider retry. A candidate that passes the guard becomes the new accepted state. A candidate that fails it is restored to the last accepted state, and the run ends. An admission refusal may be followed by another decision within the budget.
+
+The agent had two tools:
+\begin{itemize}
+	\item an absolute track gain of $-6$ to $+6$\,dB;
+	\item one replaceable bell (peaking) equaliser slot per track, with centre 40--12000\,Hz, gain $-6$ to $+6$\,dB and Q 0.5--6.
+\end{itemize}
+A zero-gain bell clears the slot, and a later gain change keeps the equaliser setting. Each decision carries one action, or no change, or an abstention. Only Bass and Pluck could be edited; all eight stems stayed in the mix. Gain and equaliser are applied to the exported, already processed stems, and the study mix is their linear sum. FL sidechains and nonlinear plugins are therefore not re-run, and no equivalence to a native FL equaliser is claimed (ADR-062 to ADR-065).
+
+\paragraph{Observations and criteria.} The first packet contained 87 measurements. For Bass, Pluck and the mix, these were:
+\begin{itemize}
+	\item the full-range spectral level;
+	\item 26 relative third-octave band levels from a Welch estimate;
+	\item the sample RMS and the sample peak.
+\end{itemize}
+No diagnosis method or fault detector was configured, and no reference feature entered any request. The intent was direction-neutral: it named no track, direction, frequency or amount, and said that keeping the mix or abstaining is a normal outcome. The only acceptance criterion was a guard: the fresh study-mix sample peak must be at most $-1$\,dBFS. There was no target and no required improvement. Retention therefore means technically admissible, not better.
+
+\paragraph{Arms and budgets.} \autoref{tab:eval-ht04-arms} lists the three agent arms. In the feedback arms, later packets contain the earlier decisions and the measurements taken after each render. G-F versus E-F compares tool access. E-1 versus E-F compares a combined feedback budget: calls, attempts, renders and post-render evidence differ together, so a difference cannot be attributed to feedback information alone. A run also ends without rendering when a proposal repeats the current setting exactly.
+
+\begin{table}[htb]
+	\centering
+	\small
+	\begin{tabular}{@{}llrrrrr@{}}
+		\toprule
+		Arm & Tools & Calls & Attempts & Renders & Recovery & Time \\
+		\midrule
+		G-F & gain & 4 & 3 & 3 & 3 & 600\,s \\
+		E-1 & gain, bell EQ & 1 & 1 & 1 & 3 & 600\,s \\
+		E-F & gain, bell EQ & 4 & 3 & 3 & 3 & 600\,s \\
+		\bottomrule
+	\end{tabular}
+	\caption[HT04 agent arms and budgets]{HT04 agent arms and per-run budgets (maxima, not targets). The same guard, packet, prompt and response schema were used in all arms.}
+	\label{tab:eval-ht04-arms}
+\end{table}
+
+\paragraph{Design and dispatch.} There were five conditions (\autoref{sec:eval-dataset}), three arms and two repeats per arm, giving 30 runs in an order drawn from a public seed before any call. A purpose-built dispatcher ran each run once in create-only folders, under caps of 90 calls and 184{,}320 output tokens. It would have stopped the batch on lost or unverifiable recording, on unresolved execution, and on safety conditions such as a cap that the next run could exceed, a changed returned model label or a rejected access or request. Invalid answers, refusals, timeouts and abstentions counted as outcomes. None of these stops occurred. The owner authorised this one batch separately.
+
+\paragraph{Measures.} The primary endpoint is the log-spectral distance (LSD) between the final study mix and the reference mix, on the window from 0.5\,s after the start to 0.5\,s before the end:
+\begin{equation}
+	\mathrm{LSD} = \sqrt{\frac{1}{|S|}\sum_{b\in S}\bigl(L_{\mathrm{state}}(b) - L_{\mathrm{ref}}(b)\bigr)^2},
+	\label{eq:eval-lsd}
+\end{equation}
+where $L(b)$ is the level in dB of sixth-octave band $b$ (55 bands, centres 31.6\,Hz to 15.8\,kHz). Levels come from the same Welch settings as the runtime. $S$ is the set of bands with positive power in both the input and the reference, frozen before any call.
+
+The score uses the final verified state of each run, never the best intermediate state. Before, after and change values are reported. Secondary endpoints are:
+\begin{itemize}
+	\item the full window and the third-octave grid;
+	\item the injected target stem;
+	\item distances inside and outside the bands affected by the injection;
+	\item the mean band offset, the offset-removed shape distance and the sample RMS change;
+	\item for a final equaliser slot on the injected stem, its frequency, gain and Q relative to the injection.
+\end{itemize}
+Two controls are not agent runs. \emph{B0} is the unchanged input. The \emph{private inverse} applies the exact inverse bell with knowledge of the injection; it is an engineering check of the filter, not a fair baseline. No success threshold or significance test was defined. LSD is a spectral distance to one approved balance, not a measure of perceived quality.
+
+\paragraph{Freezing and review.} Execution evidence was verified and frozen before the key was read (\autoref{sec:eval-hidden}). A frozen scorer produced every planned row, and every not-applicable value keeps its reason. A direct calculation by the preparing agent cross-checked the 30 primary values. Afterwards, a separate review session recomputed all endpoints with its own implementation and checked the hashes and counts.
+
+\section{Proposed Final Comparison}
+\label{sec:eval-final}
+
+The final comparison has not been run. The following design is proposed in the project checkpoint and remains subject to supervisor discussion (open decisions D7 to D10).
+
+\begin{description}
+	\item[Conditions] B0 unchanged input; B1 a documented, credible deterministic policy with the same observations and permissions; B2 a single-pass agent; B3 a feedback agent. A fixed-step policy may be used to test a specific alternative explanation, but it is not automatically a competent controller. Differences in feedback and call budgets between conditions are reported rather than treated as controlled by equal action budgets.
+	\item[Matched context] a small set of identical audio with different, owner-approved priorities supplied equally to all controllers, with acceptable choices defined before any answer is seen and with ambiguous cases allowed. With Bass gain as the only tool, such a test can examine changes and abstention within that toolset, not the choice of a different track or effect.
+	\item[Material] one or two new compositions, reserved unexamined until method, policies, prompt and scoring are frozen, with unchanged, louder and quieter conditions in the same split, and with the preparer's knowledge stated.
+	\item[Repetition and cost] a fixed number of repeats per agent condition and a cost budget set before dispatch; three repeats is a planning candidate, not an adopted requirement (D8).
+	\item[Reporting] every rejected, invalid, stopped and unchanged run reported; results frozen before the evaluation key is joined; no reopening of failed cases.
+\end{description}
+
+B3 depends on a feedback condition. The 4 December draft status of the feedback extension (\autoref{sec:impl-iteration}) is superseded: exploratory feedback rounds are implemented (ADR-057, ADR-058).
+\begin{itemize}
+	\item Native FL Studio gain feedback was exercised once, in the paired HT02 feedback comparison (\autoref{sec:eval-ht02-feedback}).
+	\item Offline gain and equaliser feedback (ADR-065) was exercised in the HT04 pilot (\autoref{sec:eval-ht04}).
+	\item Native FL Studio equaliser control is not implemented.
+\end{itemize}
+Neither experiment is the final comparison. Both are development runs on known material without a B1 policy: the HT02 comparison is a single pair, and the HT04 arms are development conditions. Without a run of the final comparison, RQ3 is answered only descriptively, from one live pair and one offline pilot. Claims of musical improvement would require listening evidence (D10). Without it, the final comparison can report reference level recovery and technical and decision outcomes, with that limitation stated.
 
 \section{Threats to Validity}
 \label{sec:eval-threats}
-\todo{Injected versus real defects, overlap versus perceived masking, LLM variability, confounders between conditions.}
+
+\begin{description}
+	\item[Development reuse] The prompt, the H-step explanation and the reasoning categories were developed on HT02, and HT03 was designed with knowledge of HT02 results. All three projects are development material.
+	\item[Non-blind preparation] The author prepared the conditions, approved the reference, operated FL Studio and reviewed the runs.
+	\item[One composition per experiment, related variants] Variants of one project share all material except one fader setting. HT01 and HT02 are closely related to each other.
+	\item[Single calls] In HT01--HT03 each condition received one call (HT03: one repeat of one condition). The HT02 feedback comparison is one pair of runs, and HT04 has two repeats per case and arm. Temperature~0 reduces but does not remove variability between calls, so no stability or rate can be estimated.
+	\item[Bundled differences] E2 batches and the live trials differ in several elements at once (hypothesis, wording, packet version, profile range), so no difference can be attributed to one of them. The same holds for the two arms of the HT02 feedback comparison: budgets, protocol wording, alias order and invocation time differ, and the first proposals already differed before any feedback.
+	\item[Level as proxy] Whole-clip RMS ignores time variation, spectral content and loudness perception. Agreement with one reference setting is not a perceptual assessment, and the owner's informal remarks are not a listening study.
+	\item[Injected versus real problems] The prepared conditions are fader offsets of a finished mix. Real mixing problems are rarely a single offset with a known correct value.
+	\item[Overlap versus perceived masking] Model margins are not evidence of audible masking~\cite{Hafezi2015}.
+	\item[Passive comparators] The comparators were chosen after the first trial and returned no change whenever the screen found no candidate, which makes their outcome trivially determined by the screen.
+	\item[Export provenance] Freshness, routing and settings of manual exports rest on the operator's declaration.
+	\item[Information incidents] Recorded incidents exposed private preparation details to the assistant outside run preparation. The research log states that this information did not enter any run.
+	\item[HT04 dependence] The 30 HT04 runs are five dependent variants of one composition, with two repeats each. Two repeats do not characterise model variability, and no result generalises beyond this composition.
+	\item[HT04 injections] The injections use the same filter family as the agent's equaliser, the author wrote the material knowing that family, and two injections changed the mix spectrum very little. The reference was hidden, and the intent did not ask for reference recovery, so recovery was not the task the agent was given.
+	\item[HT04 signal chain] Edits apply to exported stems summed linearly. FL sidechains, nonlinear effects and the creative master are not re-run, and the original 16-bit exports cannot be restored by 64-bit preparation.
+	\item[HT04 attribution] Run-scoped aliases, list order and timing differ between matched requests, and the provider backend behind the model name is not pinned. The preparing and scoring agent was not blind.
+\end{description}

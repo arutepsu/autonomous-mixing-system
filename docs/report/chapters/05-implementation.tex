@@ -1,32 +1,252 @@
 % !TEX root = ../thesis.tex
+% Describe only what is implemented and tested at the time of writing; mark planned parts as planned.
+% State of the code described here: source commit 7f7ccd9 plus the uncommitted documentation recorded in
+% docs/research/2026-12-04-project-checkpoint-and-february-plan.md (checkpoint of 4 December 2026).
+% Sources: module docstrings and code in src/autonomous_mixing/, ADR-018, ADR-023, ADR-026, ADR-028, ADR-029,
+% ADR-033 to ADR-056 (most of them Proposed), the research log and the HT01/HT02 trial reports.
+% Requirement status rows in docs/project/requirements.md are partly historical; they are not used as current facts.
+% Update 2026-12-08: sec:impl-update added for source commits d18e36d to fae5538 (ADR-057 to ADR-065, HT02 feedback
+% comparison, HT04). The 4 December text is kept as dated history; superseded statements are marked in place.
 \chapter{Implementation}
 \label{ch:implementation}
-% Describe only what is implemented and tested at the time of writing; mark planned parts as planned.
+
+This chapter describes the prototype as it existed at the project checkpoint of 4 December 2026 (source commit \texttt{7f7ccd9}) \cite{AutonomousMixingSystem}. \autoref{sec:impl-update} adds the changes up to source commit \texttt{fae5538} of 8 December 2026, used by the HT04 pilot. The earlier HT02 feedback comparison used its own recorded source checkpoint. Checkpoint statements that these changes supersede are marked where they occur. The chapter follows the path of one correction through the system: measurement, diagnosis, decision, admission, execution of a gain change, export, verification and recovery. Two execution routes share the stages up to admission and differ afterwards:
+
+\begin{description}
+	\item[Offline route] The system renders the admitted gain change itself from the fixed input stems and writes new \ac{WAV} files. At the checkpoint this route was implemented in the control loop and tested, but it had no operator command and had not been used in any development experiment. Since 7 December an owned offline runtime composes it with the decision agent (\autoref{sec:impl-update}). The HT04 pilot used it through a study dispatcher; it still has no operator command.
+	\item[Operator-assisted FL Studio route] The system writes the admitted gain change to one calibrated mixer fader in a running FL Studio session, suspends, and waits until the operator has exported the affected tracks manually. Saving and exporting remain manual. All live development trials (HT01, HT02 and the HT02 feedback comparison) used this route.
+\end{description}
+
+Many of the decisions referred to below are recorded as \acp{ADR} with the status \emph{Proposed}; the numbers are given so that the rationale can be traced, not to imply that the decisions are final. Parts that are specified but not implemented are marked as such. The chapter ends with an overview of what is and is not implemented (\autoref{tab:impl-status}).
 
 \section{Technology and Tooling}
 \label{sec:impl-tooling}
-\todo{Python, uv, test and lint setup (ADR-001, ADR-002).}
+
+The prototype is a single Python package, \texttt{autonomous\_mixing}, managed with \texttt{uv}; dependencies are pinned in a lock file (ADR-001, ADR-002). NumPy and \texttt{soundfile} are used only inside adapters. The Claude \ac{API} is reached through the official Anthropic SDK, which is imported only when the provider transport is constructed, so that the rest of the system can be tested without it. The FL Studio connection uses Windows multimedia MIDI system-exclusive messages through a virtual MIDI port and a device script that runs inside FL Studio; the device script lives outside the package and is never imported by it.
+
+The package follows the hexagonal layout described in \autoref{ch:architecture}. The source comprises roughly 36{,}000 lines in about 150 modules. The operator \ac{CLI} offers two command groups: the legacy descriptive \texttt{analyze} command from the first milestone, which still takes exactly two stems labelled kick and bass (a known deviation from the role-agnostic design, ADR-006), and the \texttt{daw} group with \texttt{start}, \texttt{continue}, \texttt{status} and \texttt{recover} for the FL Studio route (\autoref{sec:impl-daw}). There is no command that starts an offline agent run; the offline runtime added later is a library entry point (\autoref{sec:impl-update}).
 
 \section{Input Validation and WAV Handling}
 \label{sec:impl-input}
-\todo{Project loading, compatibility checks and error behaviour.}
+
+All audio is read through one shared, read-only access component (\texttt{adapters.audio\_io}, ADR-028). It resolves file locations only against roots that the caller configures explicitly (ADR-023), verifies each file against its record (container, encoding, sample rate, channel count, frame count and SHA-256 hash) and enforces limits on file size and decoded size. A file that does not match its record is refused; nothing is repaired or converted silently. Source files are never written to.
+
+The level measurements (\autoref{sec:impl-measurement}) read the verified samples as 64-bit floating point in their native channel layout. The psychoacoustic front end has a stricter input boundary (\texttt{dsp\_analysis.wav\_input}, ADR-029): its profiles accept one mono, 44.1\,kHz, 16-bit PCM clip, or a stereo file whose two channels are exactly identical (``exact dual mono''), which is checked sample by sample before one channel is used. A later profile version additionally accepts 64-bit float files and quantizes them deterministically to 16-bit counts; overload is rejected rather than clipped. Genuinely different stereo channels are not supported by this front end, and no mono fold-down is performed.
+
+Two properties are declared rather than measured. Equal sample rate, frame count and declared start are treated as a shared timeline; sample-accurate alignment of the exports is not checked. Likewise, the system does not establish what the exported stems represent (for example pre- or post-fader signals) beyond the operator's declaration.
 
 \section{Measurement}
 \label{sec:impl-measurement}
-\todo{Deterministic DSP analysis; parameters and their sources, or their status as assumptions.}
+
+Measurements are produced by adapters behind the \texttt{AudioAnalyzer} port. Each analysis job names a metric, a scope (tracks and time range) and its sources, and each result is returned with its provenance; a job the analyzer does not support is refused as a whole rather than answered partially.
+
+\paragraph{Levels.} The file-backed level analyzer (\texttt{dsp\_analysis.file\_analyzer}) computes full-band sample peak and RMS level in dBFS over the requested interval:
+\begin{equation}
+	L_{\text{peak}} = 20\log_{10}\max_{n,c}\lvert x_c[n]\rvert, \qquad
+	L_{\text{RMS}} = 10\log_{10}\Bigl(\frac{1}{NC}\sum_{n,c} x_c[n]^2\Bigr),
+	\label{eq:impl-levels}
+\end{equation}
+where $x_c[n]$ are the samples of channel $c$ and the mean is pooled over all $N$ frames and $C$ channels (not a mono fold-down, so antiphase stereo does not cancel). No weighting, resampling, normalization or clipping is applied. These whole-clip values are the measurements that the decision agent, the verification guards and the post-hoc reference comparisons of \autoref{ch:results} use. They are descriptive level measures, not loudness measures in a perceptual sense.
+
+\paragraph{Directional model margin (P1).} For the masking family, a second analyzer computes a directional margin following Ronan's cross-adaptive masking calculation~\cite[Sec.~7.2.4.2, Eq.~7.12]{Ronan2018Thesis}. A front end reproduces the threshold computation of MPEG-1 psychoacoustic model~2 in the Layer~III form of the ISO \texttt{dist10} reference implementation (long and short spectra, unpredictability, partition sums, spreading and thresholds, mapped to 21 long bands). For an ordered pair $(A,B)$, track $A$ supplies the masking threshold $T_A$ and track $B$ the energy $E_B$ on a common grid of frames and bands, and every cell with positive values receives the margin
+\begin{equation}
+	M_{A\rightarrow B} = 10\log_{10} T_A - 10\log_{10} E_B \quad\text{[dB]}.
+	\label{eq:impl-margin}
+\end{equation}
+One job measures one direction; $(B,A)$ is a separate job. Cells with zero threshold or zero energy are marked rather than given a value. Each whole clip is processed from its first frame so that the predictor and threshold histories are intact, and a declared support region then selects the cells that enter summaries. Band~0, the lowest model band, is excluded from the support by the P1 method contract; the project checkpoint notes that this leaves the principal low-frequency region of a kick and bass outside the tested cells. Numerical agreement of the front end with an independent C build of the reference was checked on a selected set of generated control signals (largest observed margin difference 0.0066\,dB on 4{,}000 cells) and documented as development evidence for that subset only. A positive margin is a model exceedance, not evidence of perceived masking~\cite{Hafezi2015}.
 
 \section{Diagnosis}
 \label{sec:impl-diagnosis}
-\todo{Problem candidates and evidence strength (FR-05), once implemented.}
+
+Diagnosis is a pure rule in \texttt{core.diagnosis.masking}. The experimental rule used in the development trials (``screened mode'') reads the directional margins of one configured pair and direction and reports a \emph{problem candidate} when enough cells of the support exceed the model threshold. Its parameters come only from the configured screening policy; in the HT03 configuration these were an energy floor 40\,dB above the noise estimate, a margin dead band of 0.02\,dB, at least 100 cells, a robust fraction of at least 0.25 and at least four consecutive frames. These values are uncalibrated engineering configuration: no calibration study has justified them, and the rule is not a qualified detector.
+
+The diagnosis output distinguishes three things: candidates, a coverage statement that says what was assessed (pair, direction, bands, cells and rule minimums) and, separately, informational \emph{interaction hypotheses} (ADR-049, ADR-050) that describe a measured relation without claiming a problem. An excluded band is reported as not assessed, never as free of problems. No detector for level balance between tracks exists: a level imbalance can reach the decision agent only as raw level measurements, not as a diagnosed problem.
 
 \section{Decision Agent}
 \label{sec:impl-agent}
-\todo{Claude adapter: requests, structured proposals, failure handling, recorded raw requests and responses.}
 
-\section{Admission, Rendering and Verification}
+\paragraph{Request.} The decision agent adapter projects the core's \texttt{Situation} record into a provider request through an explicit allowlist: every outbound field is written by hand, and no record is serialized wholesale. The decision packet contains the declared role, protection status and current application gain of each track (under neutral aliases, not file names), producer preferences as verbatim data, the current observations, the declared verification criteria with a fixed glossary of their semantics, the diagnosis coverage, problem candidates and hypotheses, the permitted gain range per track, and a compact history of earlier decisions in the run. The HT01--HT03 trials used system prompt version~7, packet version~6 and response schema version~4. The HT02 feedback comparison used packet version~7. HT04 used prompt version~8, packet version~9 and response schema version~5 (\autoref{sec:impl-update}). The runtime configuration has no field for hidden evaluation data and refuses unknown keys; the trial reviews additionally confirmed that the outbound requests contained no local path, file name or project name.
+
+\paragraph{Outcomes.} The response must be a JSON object matching a per-call response schema that lists only the aliases present in that packet and only the outcome types available in that run. Five outcome types exist:
+\begin{description}
+	\item[\texttt{propose\_action}] a gain change addressing a supplied problem candidate; offered only when a candidate exists;
+	\item[\texttt{propose\_objective\_action}] a gain change addressing one unmet objective that the producer approved before the run (ADR-046);
+	\item[\texttt{propose\_exploratory\_action}] a reversible trial under uncertain evidence, which claims neither a diagnosed problem nor an approved objective; allowed only in a run declared as exploratory, whose criteria contain technical guards only (ADR-052);
+	\item[\texttt{no\_change}] a deliberate recommendation to keep the current state;
+	\item[\texttt{abstain}] with one of four reasons (insufficient evidence, missing context, conflicting constraints, no justified action), where missing context requires at least one stated question.
+\end{description}
+Every proposal also carries an expected effect and a justification. These texts are recorded and rated (\autoref{sec:res-ht03}), but no code relies on them. A proposal type does not encode musical appropriateness: in HT03 the model returned an exploratory proposal with a gain change of exactly 0\,dB while explaining that no change was justified (\autoref{sec:res-ht03}).
+
+\paragraph{Provider call and audit.} One decision is one provider call through a single-attempt transport (no SDK retries). The trials used \texttt{claude-sonnet-4-6} at temperature~0 with at most 2{,}048 output tokens and a 60\,s timeout. Before a call, the exact request is written to an append-only decision-exchange store (one SQLite file per run, separate from the run store); the raw response body is written before any parsing, and a completion record follows. Parsing is strict: unknown fields, aliases that were not offered, an outcome type not offered in the call, or a malformed value yield an invalid response, which is recorded as such and never converted into an abstention. Because request, raw response and recorded identifiers are stored, every decision in the development experiments could later be rebuilt and reparsed offline without a new provider call (\autoref{ch:results}).
+
+\section{Decision Gate and Admission}
 \label{sec:impl-admission}
-\todo{Admission rules, gain/mix rendering, workspaces and integrity checks, verification and rollback.}
+
+A structurally valid decision passes two deterministic stages before anything is executed. The \emph{decision gate} (\texttt{core.admission.decision\_gate}) routes the outcome: non-action outcomes stop the round without execution; an action proposal must cite available current observations and, depending on its type, an existing candidate, an unmet approved objective whose assessment is recorded for exactly this state, or an exploratory run. The gate cannot judge whether a stated rationale is musically correct.
+
+\emph{Admission} (\texttt{core.admission.admission}, ADR-018) then checks the proposal against the versioned admission policy of the project in a fixed order, the first failure deciding: valid references and controller, policy belongs to the project, the outcome contains an action, the target track is not protected, an explicit gain permission exists for the track, and the requested absolute gain lies inside that permission's bounds. An out-of-range value is rejected, never clamped. At the checkpoint, the only operation type was \texttt{SetTrackGain}: an absolute application gain for one track in decibels. Offline runs can now also admit a bounded bell-equaliser operation, which the FL Studio route refuses (\autoref{sec:impl-update}). Because the value is absolute, a second change of the same track replaces the first rather than adding to it.
+
+A metadata preflight follows. For the offline route it checks that the output workspace, the new candidate identities and the mix inputs are consistent; it reads metadata only and touches no file. For the FL Studio route it reruns admission and determines exactly which exports the operator will have to provide: the target's stem, one stem per declared dependent or control track, and the master mix containing the target (\texttt{core.admission.daw\_correction}, ADR-047).
+
+\section{Gain Execution}
+\label{sec:impl-execution}
+
+\subsection{Offline Rendering}
+\label{sec:impl-offline}
+
+The offline renderer (\texttt{adapters.rendering}, ADR-026) allocates a fresh, exclusive output directory, verifies every input it will read, applies the requested gain to the \emph{fixed input stem} of the target track, sums all stems into a new mix in a declared order without normalization or limiting, and writes the new target stem and the new mix with an exclusive writer that never overwrites a file. The control loop (\texttt{core.loop.coordinator.run}) composes this renderer with analysis, verification, acceptance and rollback (\autoref{sec:impl-verification}, \autoref{sec:impl-recovery}). The route is covered by tests on synthetic numerical files only. No agent decision from HT01--HT03 was rendered offline; HT04 later rendered 59 agent proposals offline (\autoref{sec:res-ht04}). The ``projected'' reference errors reported for HT03 (\autoref{sec:res-ht03}) are arithmetic for a linear stem gain, not renders.
+
+\subsection{Operator-Assisted FL Studio Control}
+\label{sec:impl-daw}
+
+The FL Studio route (ADR-030 to ADR-044, ADR-054 to ADR-056) is bounded to fader gain on calibrated mixer inserts. It does not read or write project files, does not save and does not export.
+
+\paragraph{Calibrated profiles.} A fader position in FL Studio is a normalized value whose relation to decibels must be measured. The adapter therefore supports exactly four calibration profiles, each declared literally in code and selected by name: a bridge test profile, one for the HT01 trial project and two for the HT02 project (\texttt{adapters.fl\_studio.profile}). Each binds a product build and scripting \ac{API} version, a project title, an insert index and name, a conversion between normalized value and decibels, and the normalized range in which the conversion was tested. The HT01 profile permits cuts only; the HT02 profiles permit cuts and boosts. The HT01 and HT02 profiles were each enabled only after a digest-bound calibration run had written a fixed set of probe points, read them back and restored the starting position exactly. A profile is evidence for its build, project and insert only; no wider capability is inferred.
+
+\paragraph{Capability gate and write.} Before a write, the coordinator derives the gain window that the profile permits from the current fader reading, intersected with the admission bounds (\texttt{core.admission.daw}). Changes smaller than 0.1\,dB in magnitude are not executed; this is a technical resolution limit of the conversion, disclosed to the agent as such, not a musical minimum. The execution sequence (\texttt{core.loop.daw\_execution}) is: check the command journal for unresolved commands, inspect the live fader once, gate the write, record the write intent with a stable command identifier in the local command journal \emph{before} sending it, send it, read the fader back and anchor the confirmed position in the journal. A confirmed write produces no candidate audio. Instead the run prepares an export request in a fresh workspace and suspends with the status ``awaiting manual export''. Writes that land off target or whose outcome cannot be established are recorded separately and routed to recovery (\autoref{sec:impl-recovery}).
+
+\paragraph{Operator steps.} The \texttt{daw start} command checks the command journal, inspects the session once and requires the operator to type an exact confirmation of the project title, insert and fader reading before the first write in a session. The MIDI transport waits 0.5\,s after opening the port before the first command (ADR-054); this settle time was introduced after intermittent lost replies (\autoref{sec:res-ht01}). While the run is suspended, the operator exports the tracks from FL Studio, copies the required files into the workspace under the exact requested names and starts \texttt{daw continue} with an attestation of the export settings.
+
+\subsection{Verified Import of Manual Exports}
+\label{sec:impl-export}
+
+The continuation (\texttt{core.loop.daw\_continuation}, ADR-037) accepts exported files only through a fixed sequence: a coherent snapshot of the DAW state, the verified file import, a second snapshot, the pure import assessment, then analysis of the candidate. The import adapter (\texttt{adapters.rendering.export\_handoff}) reads only the prepared workspace. It checks the workspace and request file identity, refuses any undeclared file, and verifies each declared output for format, sample rate, channel count, frame count and hash. Both snapshots must show the fader still at the written position. Only then do the files form a candidate state.
+
+The import cannot prove that an export is fresh. A control stem that is byte-identical to the file it replaces is reported as compatible with, but not proof of, a new export (\autoref{sec:res-ht01}). Correct export settings, routing and the absence of mutes or solos rest on the operator's declaration.
+
+\section{Verification}
+\label{sec:impl-verification}
+
+Verification (\texttt{core.verification}) is a pure computation over two sets of recorded measurements, those of the candidate and those of a named baseline (the state before the attempt or the initial state). Run criteria are declared before the run and consist of four kinds of checks:
+\begin{description}
+	\item[target] a metric must satisfy a comparison with a threshold (for example Bass RMS $\leq -23.16$\,dBFS);
+	\item[improvement] a minimum absolute change relative to the state before the attempt;
+	\item[absolute guard] a bound that must hold for the candidate (for example master sample peak $\leq -1$\,dBFS);
+	\item[delta guard] a bound on the change from a baseline (for example Kick RMS change $\leq 0.1$\,dB).
+\end{description}
+Each check matches its declared measurement in the observations exactly (same metric version, scope and source) and compares the stored values without rounding or tolerance. A missing or incompatible measurement can never establish acceptance. All guards must pass for a candidate to be retained; targets and improvements decide whether a run has met its objective.
+
+Exploratory runs use guard-only criteria (ADR-052): they have no target and no required improvement, so a passing candidate is \emph{technically} retained, and the run makes no claim about the mix. The guards available in the development trials were master headroom and the stability of a control track. They detect certain side effects of a change. They cannot detect that the starting mix needed no change, because no measurement in the run represents whether it already met the producer's intent (\autoref{ch:discussion}).
+
+\section{Recovery and Rollback}
+\label{sec:impl-recovery}
+
+\paragraph{Offline.} After a rejected candidate the offline loop does not reverse the gain numerically. It reselects the saved accepted state and counts the rollback as successful only after an integrity inspection of that state's files. Partial output or an outcome that cannot be established is recorded as failed or unresolved, not as a rollback.
+
+\paragraph{FL Studio.} In the DAW route, an unaccepted candidate, an off-target write or an uncertain write enters automatic recovery (\texttt{core.loop.daw\_recovery}, ADR-038). Recovery uses only evidence from the command journal: it checks that the run's own command lineage is still the latest, reconciles an uncertain command once, performs at most one exact restoration to the journaled starting position, and accepts fader evidence only from a final coherent snapshot whose reading equals the saved target exactly. A tolerance match is never evidence of restoration. Remaining uncertainty is kept as an unresolved command that blocks further writes until the operator resolves it explicitly with the two-phase \texttt{daw recover} command, which shows the options read-only first and then performs exactly the one the operator authorizes. A restored fader is reported as fader-scope restoration; it is never claimed as a complete project rollback, because other project state is not observed.
+
+\paragraph{Evidence status.} Exact restoration on live hardware was demonstrated only inside calibration runs, which ended by restoring their starting positions exactly. Recovery after a rejected live candidate was exercised only with a simulated FL Studio host behind the real device-script logic. No live agent trial produced a rejected candidate, so live recovery after a failed agent action has not been observed.
+
+\section{Run Records and Persistence}
+\label{sec:impl-records}
+
+Each run has a durable run store: one local SQLite file into which rows are only inserted, each with the SHA-256 fingerprint of its canonical record text, verified on every read (ADR-039). The store is opened with an exclusive lock, so that a second process cannot write to the same run. It holds the run request, the trace of every stage, the verification results and the acceptance authority, which makes it possible to stop a run during the export pause, restart the process and continue without repeating the write. The FL command journal and the decision-exchange store are separate files with the same insertion-only discipline. Together they preserve, for each live trial, the exact outbound request, the raw response, the fader writes with their read-backs, the imported file hashes and the verification results; the trial packages in the study archive add hashes of all inputs and outputs.
+
+\section{Iteration and Feedback}
+\label{sec:impl-iteration}
+
+The core loop supports several decision rounds within budgets for decision calls, attempts, DAW writes, recovery operations and active time; every stop has an enumerated reason. Later rounds receive compact feedback entries about earlier decisions and attempts, including rejected ones. Continuation after an accepted intermediate state towards an approved objective is covered by tests with simulated components.
+
+\paragraph{Status at the checkpoint (4 December 2026).} Every live and proposal-only experiment up to then had used one decision call and at most one attempt, and the exploratory route ended after the first technically retained change. An iterative agent condition had therefore not been run. A bounded feedback extension (two attempts, three decisions, total gain within $\pm 3$\,dB, the same guards) was specified as a draft plan. It was neither implemented nor evaluated.
+
+\paragraph{Exploratory feedback rounds (since 5 December).} This status is superseded. Exploratory feedback rounds are now an explicit opt-in in the run file (ADR-057, ADR-058, commit \texttt{d18e36d}). The default exploratory behaviour, which stops after the first technically retained change, is unchanged.
+
+A feedback run continues after a retained candidate while its budgets allow. Each later packet contains:
+\begin{itemize}
+	\item the current absolute settings;
+	\item the measurements taken on the retained candidate;
+	\item a history entry for each earlier decision and attempt.
+\end{itemize}
+
+A run ends without another attempt when a proposal repeats the current absolute setting exactly. Its stored outcome is then ``abstained'' with a repeated-setting reason, although the response was a proposal, not an abstention. After a rejected candidate, the run ends once recovery has finished. The rule is the same on the offline route and on the FL Studio route.
+
+On the FL Studio route, ``measurements'' means the levels of the operator's next manual export. Nothing in a feedback packet states a target or a reference.
+
+\paragraph{Where feedback has been exercised.} Feedback has been used on two routes, and one combination does not exist:
+\begin{itemize}
+	\item \textbf{FL Studio gain.} Exercised once, in the HT02 feedback comparison of \autoref{sec:eval-ht02-feedback}. Its feedback arm made two decision calls and one fader write. The second call received the fresh export levels and proposed the unchanged setting.
+	\item \textbf{Offline gain and equaliser.} Exercised in the 30-run HT04 pilot (\autoref{sec:eval-ht04}).
+	\item \textbf{FL Studio equaliser.} Not implemented. The FL Studio route refuses equaliser operations.
+\end{itemize}
+
+\section{Changes up to 8 December 2026}
+\label{sec:impl-update}
+
+Between the checkpoint and the HT04 batch, the following increments were added. Each is recorded as a Proposed ADR. The source was committed as \texttt{d18e36d} (feedback rounds, 5 December), \texttt{1778816} (partial masking reporting) and \texttt{fae5538} (equaliser and spectrum, 8 December). The package now has about 38{,}000 lines in 168 modules.
+
+\paragraph{Partial masking reporting (ADR-059, ADR-060).} In the HT02 feedback comparison, the P1 aggregate became unavailable after the Bass cut. 92 of 3{,}685 fixed-support masker cells fell below the energy screen, and the existing rule makes the aggregate unavailable when any cell is invalid. An opt-in report now discloses the partial completion. It uses packet version~8 with an unchanged denominator and leaves diagnosis unchanged. No reported experiment has used it.
+
+\paragraph{Bounded bell equaliser, offline only (ADR-062, ADR-063).} Each editable track has one replaceable equaliser slot. The slot holds a causal peaking biquad following the audio-EQ cookbook formulas, applied to the track's immutable input stem before its gain. The renderer then sums all stems linearly, as for gain.
+\begin{itemize}
+	\item \textbf{Slot behaviour.} A zero-gain bell clears the slot. Gain and equaliser changes keep each other's setting.
+	\item \textbf{Bounds.} Admission checks the permitted ranges of centre frequency, gain and Q, and refuses rather than clamps.
+	\item \textbf{Interface.} The interface adds prompt version~8, packet version~9 and response schema version~5. One decision carries one gain or equaliser operation, or no change, or an abstention.
+	\item \textbf{Refusal elsewhere.} On the FL Studio route, admission, the capability gate and command serialisation refuse equaliser operations. The MIDI protocol and device script are unchanged.
+\end{itemize}
+Native FL Studio equaliser control is therefore not implemented. The offline equaliser makes no claim of equivalence to an FL Studio plugin.
+
+\paragraph{Descriptive spectrum observations (ADR-064).} A second file analyzer reports, for each stem and the mix:
+\begin{itemize}
+	\item one full-range spectral level;
+	\item 26 relative third-octave band levels from a Welch estimate.
+\end{itemize}
+These values are descriptive. They contain no resonance or buildup diagnosis and no statement of what the spectrum should be.
+
+\paragraph{Owned offline agent runtime (ADR-065).} A typed library entry point composes the components of an offline agent run. It freezes the exact run request before any provider transport exists:
+\begin{itemize}
+	\item the control loop;
+	\item the offline renderer;
+	\item level and spectrum analysis;
+	\item the Claude decision adapter with its audit store;
+	\item the durable run store.
+\end{itemize}
+Its diagnosis policy is explicitly absent, so all problem families are reported as unassessed. A completed exchange is never resent when a run is reopened. There is no \ac{CLI} command for this runtime. HT04 used it through a study dispatcher that lives outside the package.
 
 \section{Testing Strategy}
 \label{sec:impl-testing}
-\todo{Unit, contract and architecture tests; synthetic signals only in unit tests (ADR-006).}
+
+Tests are organized as unit and contract tests per module and as architecture tests that parse every module and enforce the import rules of \autoref{ch:architecture}. Synthetic numerical signals are used only in unit tests of signal-processing code (ADR-006). The provider is replaced by scripted responses, and FL Studio by a simulated host behind the real device-script handler. Selected guards were checked by mutation: guards were removed one at a time to confirm that a test fails. Before each live trial, the exact trial package was rehearsed offline with a scripted provider, a simulated host, computed exports, a copy of the command journal and network connections blocked. The HT01 trial~006 rehearsal covered 23 asserted scenarios, including acceptance, rejections with restoration, no-change and abstention outcomes and write failures.
+
+\paragraph{Test checkpoints.} The research log records these full runs of the suite:
+\begin{itemize}
+	\item \textbf{4 December checkpoint.} The latest full run then reported was on the source tree of the HT02 version~2 profile. It passed 8{,}510 tests, with 4 skipped. No full run was repeated for the checkpoint.
+	\item \textbf{Feedback rounds.} On 4 December, the feedback-round tree passed 8{,}572 tests, with 4 skipped. This was before the review corrections that were committed with it as \texttt{d18e36d}.
+	\item \textbf{Partial masking reporting.} On 7 December, the tree with partial masking reporting passed 8{,}695, with 5 skipped.
+	\item \textbf{Offline equaliser runtime.} Later on 7 December, the tree with the offline equaliser runtime passed 9{,}101, with 5 skipped. Four skips are platform-specific; the fifth is a request shape that the core refuses.
+	\item \textbf{Final pre-commit verification.} On 8 December, after the packet~9 wording correction, the full suite passed 9{,}102 tests, with 5 skipped, in 695.94\,s. All 476 hashed source, test and dependency files were identical before and after the run. The verified source and test content was subsequently committed as \texttt{fae5538}; the retained raw hashes and Git blob IDs link that content to the commit.
+\end{itemize}
+After the 9{,}101-test run, a wording-only correction of the packet~9 glossary was made, and 139 affected tests passed. The final pre-commit full run above then verified the corrected tree. No further full run was made after creating commit \texttt{fae5538}; this distinction concerns the time of the commit, not a difference in the tested content. The HT04 dispatcher and scorer are study tooling outside the package, with their own offline tests. These tests demonstrate contract and implementation behavior. They do not show that a diagnosis is accurate, that the agent decides appropriately or that a change improves a mix.
+
+\section{Implementation Status}
+\label{sec:impl-status}
+
+\autoref{tab:impl-status} summarizes what exists. ``Implemented'' means present in code and covered by tests; ``live'' means additionally exercised in an authorized trial on the owner's FL Studio installation. The middle column is the status at the 4 December checkpoint and is kept as history. The right column gives the changes up to commit \texttt{fae5538} (8 December 2026); ``--'' means unchanged.
+
+\begin{table}[htb]
+	\centering
+	\small
+	\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.25\textwidth}>{\raggedright\arraybackslash}p{0.34\textwidth}>{\raggedright\arraybackslash}p{0.33\textwidth}@{}}
+		\toprule
+		Capability & Status at the checkpoint (4 Dec) & Change by 8 Dec \\
+		\midrule
+		Level measurements (peak, RMS) & implemented; live in HT01/HT02, offline in HT03 & also live in the HT02 feedback comparison and offline in HT04 \\
+		Spectral measurements & not implemented & descriptive third-octave Welch levels; used in HT04 \\
+		Directional P1 model margin & implemented for exact-dual-mono 44.1\,kHz 16-bit input; band~0 excluded & -- \\
+		P1 screened diagnosis & experimental rule with uncalibrated parameters; not a qualified detector & opt-in partial-completion report; not used in any experiment \\
+		Level-balance detector & not implemented & -- \\
+		Claude decision adapter with audit & implemented; used for all reported provider calls & equaliser interface (prompt~8, packet~9, response~5) \\
+		Gate, admission, preflight & implemented; live & equaliser bounds offline; refused on the FL route \\
+		Offline gain rendering and rollback & implemented and tested; not used in experiments & owned offline agent runtime (no \ac{CLI}); used in HT04 \\
+		FL Studio fader control & four calibrated profiles; cuts live (HT01, HT02), boosts live (HT02) & -- \\
+		Manual export and verified import & implemented; live with operator-performed exports & -- \\
+		Live recovery after a rejected candidate & simulated only & -- \\
+		Iterative agent (B3) / feedback extension & specified as a draft; not implemented & implemented as opt-in feedback rounds; native FL gain feedback exercised once (two calls, one write); offline gain/EQ feedback in HT04 \\
+		Deterministic comparators & two passive policies as study scripts, not executed controllers & -- (HT04 used a B0 input and a private inverse control) \\
+		EQ & not implemented & one bell slot per track, offline only; native FL equaliser not implemented \\
+		Dynamics, stereo corrections; P2, P3 & not implemented & -- \\
+		Automated saving or exporting & excluded by scope & -- \\
+		\bottomrule
+	\end{tabular}
+	\caption[Implementation status]{Implementation status at the project checkpoint of 4 December 2026 and changes up to source commit \texttt{fae5538} (8 December 2026).}
+	\label{tab:impl-status}
+\end{table}

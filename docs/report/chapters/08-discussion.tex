@@ -1,11 +1,125 @@
 % !TEX root = ../thesis.tex
 \chapter{Discussion}
 \label{ch:discussion}
+% Status 2026-12-04: draft based on development results only (HT01, HT02 with E2, HT03). Revise the
+% answers in sec:disc-rq once the final comparison (sec:eval-final) has been run, and keep the
+% development findings as such.
+% Update 2026-12-08: HT04 (bounded EQ pilot) added; statements of 2026-12-04 that EQ and feedback are not
+% implemented and that RQ3 is untested are superseded where marked, for the offline route only.
+% Update 2026-12-08 (second): HT02 native feedback comparison added; RQ/hypothesis definitions quoted unchanged from
+% ch01, only answers and evidence updated; reference departure separated from perceived quality throughout.
+
+The results in \autoref{ch:results} come from development material. HT01--HT03 used single calls, the HT02 feedback comparison one live pair, and the HT04 pilot two repeats per case and arm on one composition. This chapter therefore does not draw general conclusions from them. It discusses what they do and do not allow us to say, and which questions remain open for the final comparison. Three points run through the discussion. Reliable execution does not establish that the decisions were appropriate. Moving a level towards a reference does not establish a perceptual improvement. The passive baselines and the development data establish neither superiority nor inferiority of the agent.
 
 \section{Answers to the Research Questions}
 \label{sec:disc-rq}
-\todo{RQ1--RQ4 and H1--H3, each against the evidence in \autoref{ch:results}.}
+
+The answers below are provisional. They state what the development evidence supports and which part of each question is still unanswered. The questions and hypotheses are those of \autoref{sec:intro-rq}. They were not changed after the results; only the answers and the evidence are updated here.
+
+Several answers use the owner's approved reference to judge direction. Moving away from that reference is reported as a \emph{reference departure}. It is not a finding that the mix sounds worse: perceived quality was not assessed in any experiment.
+
+\paragraph{RQ1: measurable representation.} \emph{How can selected mixing problems be represented as measurable observations?} Partially addressed. Whole-clip peak and RMS levels are measured deterministically with recorded provenance, and a directional model margin for one ordered pair of tracks is implemented (\autoref{sec:impl-measurement}). The margin's front end agrees numerically with an independent reference on a selected subset of control signals. That is evidence about the computation, not about audibility~\cite{Hafezi2015}. The screening rule built on the margin is uncalibrated, it excludes the lowest model band and with it, according to the project checkpoint, the principal low-frequency region of kick and bass, and it produced candidates on an unchanged HT03 condition. No measured representation of level balance exists that could tell the agent whether a mix already meets the producer's intent. HT04 added a descriptive third-octave spectrum per stem and mix. It describes spectral content, but it carries no statement of what the content should be, and the agent edited the unchanged control in every run. Problem families P2 and P3 have no implemented diagnosis. The HT02 feedback comparison exposed a further limit of the P1 representation. After a 1.5\,dB Bass cut, 2.5\,\% of the fixed support cells fell below the energy screen, and the masking aggregate became unavailable. A measurement that disappears after a small edit cannot serve as feedback on that edit. An opt-in partial-completion report now exists (\autoref{sec:impl-update}) but has not been used in an experiment.
+
+\paragraph{RQ2: appropriate actions.} \emph{Can an \ac{LLM} agent choose appropriate actions from measurements, context and producer intent?} Not established, and the development evidence points to specific weaknesses. In HT02, E2 and HT03, every call on an unchanged condition proposed a 1.5\,dB change: three E2 calls, the live HT02 trial and both arms of the HT02 feedback comparison, which executed it, and both HT03 calls. The agent also chose the wrong direction in HT03 Bass-down, and corrected the altered HT02 conditions by about half (\autoref{tab:res-summary}). In HT02, a fixed step of 1.5\,dB towards the Kick level predicted the live choices, in HT03 only two of four. In the HT02 feedback comparison it predicted the one-pass boost but not the feedback arm's cut, although both started from the same audio. In the small-offset condition the agent proposed no movement. Its rationales repeatedly contained numerical contradictions, invented norms and invalid guarantees about peaks. Some results run the other way. The agent abstained once, in a run where the packet offered only no change and abstention (HT01 observe-002), it chose a zero change once, and its amounts varied in HT03. These observations show that appropriateness cannot be inferred from a structurally valid, admitted proposal. They do not estimate how often the agent decides well.
+
+HT04 points the same way with a different tool and measure (\autoref{sec:res-ht04}). With gain and a bell equaliser on one composition, 22 of 24 injected runs ended spectrally farther from the owner's reference, and all six unchanged-control runs moved away from it. None of the 79 decisions was a no-change or an abstention. No final equaliser slot was placed within half an octave of an injected centre. Two caveats limit this negative finding. The agent was never asked to recover the hidden reference: its intent was direction-neutral. In two cases the initial mix distance was only 0.012 and 0.015\,dB LSD. The triangle-inequality bound in \autoref{sec:res-ht04} concerns the distance between the input and edited log-power vectors; it gives neither an equaliser-gain threshold nor an audibility threshold. Audibility was not measured. The result is evidence that this agent, given these inputs, did not recover the reference. It is not evidence that its edits sounded worse.
+
+\paragraph{RQ3: iteration versus one pass.} \emph{Does iterative correction outperform an otherwise comparable one-pass approach?} Addressed only descriptively, by one live pair and one offline pilot. The 4 December statement that the feedback extension was not implemented (\autoref{sec:impl-iteration}) is superseded.
+
+The live HT02 pair is the only native FL Studio evidence (\autoref{sec:res-ht02-feedback}). The feedback arm's second call received the fresh export levels and kept its setting, so native gain feedback has been exercised with two calls and one write. Both arms departed from the reference by about 1.5\,dB, in opposite directions. Their first proposals already differed before any feedback existed, so the different final directions cannot be attributed to feedback. Native FL Studio equaliser feedback does not exist.
+
+Offline, HT04 compared a one-decision arm (E-1) with a feedback arm of up to four decisions and three renders (E-F), both with the equaliser. The feedback arm did not recover the reference. All 8 of its injected runs ended farther away, and its final distance was smaller than E-1's in only 4 of 10 matched pairs. Calls, attempts, renders and post-render evidence differed together, so this is not a measured effect of feedback information. Two repeats on one composition support no general statement in either direction. A conceptual limit was already visible before HT04, and HT04 is consistent with it. Fresh measurements after a gain change confirm that the change happened, but without a declared target, a runtime reference or listening feedback they do not tell the agent where to stop. Feedback may therefore reinforce a mistaken first judgement as easily as correct it, and the planned experiment is designed to show either outcome.
+
+\paragraph{RQ4: preventing unsafe or unsuccessful interventions.} \emph{Can validation and rollback prevent unsafe or unsuccessful interventions?} Partially addressed. The safety mechanisms worked on their accepting path: proposals were checked against bounds and protections before any write, writes were journaled before sending and confirmed by read-back, an invalid response was stopped before admission, an inspection timeout prevented a write, and imports were verified before any candidate existed. Recovery after a rejected live candidate never occurred and has been shown only in simulation. More importantly, the safeguards did not prevent interventions that departed from the approved reference. The HT02 boost of the unchanged condition and both edits of the HT02 feedback comparison passed every guard and were retained. Whether these edits were unsuccessful in a perceptual sense was not assessed. Measured against the reference, they moved away from it. Verification as implemented can prevent certain technical regressions. It cannot decide whether a change was needed. HT04 repeats this offline. All 59 rendered candidates passed the peak guard and were retained, every record and final state verified, and every unchanged-control run was edited.
+
+\paragraph{Hypotheses.} The hypotheses are quoted unchanged from \autoref{sec:intro-rq}. None was tested in its intended form, because the final comparison has not been run.
+
+\emph{H1: On controlled cases, agent-guided corrections improve predetermined technical objectives.} Untested in its intended form.
+\begin{itemize}
+	\item In HT01 the objective was met, but the amount was prescribed.
+	\item HT02, its feedback comparison and HT04 had no technical objective, only guards.
+	\item HT04's reference distance was hidden from the runtime and increased in 22 of 24 injected runs.
+\end{itemize}
+These observations do not support H1, but they do not test it as stated either.
+
+\emph{H2: Re-analysis and revision increase success or reduce unresolved defects compared with a single pass.} There is descriptive development evidence only (see RQ3).
+\begin{itemize}
+	\item In HT04 neither arm reduced the reference distance, and E-F was closer than E-1 in only 4 of 10 matched pairs.
+	\item In the HT02 pair, both arms departed from the reference by the same amount, and the direction difference preceded the feedback.
+\end{itemize}
+This evidence does not support H2 on this material. It is not a test of it.
+
+\emph{H3: Constraints and verification reduce undesirable or out-of-intent interventions.} Not supported by the relevant observations. The constraints held, and edits that departed from the approved reference went through: one in HT02, two in the HT02 feedback comparison and six on the HT04 unchanged control. Whether these were undesirable to a listener was not assessed. They were contrary to the reference, not to the stated intent, which allowed changes in either direction. On development material without a comparison condition, this is a reason to examine H3 in the final comparison, not a refutation.
+
+\section{Reliable Execution Is Not Appropriate Decisions}
+\label{sec:disc-execution}
+
+The engineering result is real. The system wrote the change it was asked to write, to within a thousandth of a decibel, on a calibrated insert of a commercial \ac{DAW}. It kept the operator's export out of the candidate until the files were verified, recorded every exchange, and accepted a candidate only after declared checks. These properties make each outcome attributable, and the errors in \autoref{ch:results} could be found precisely because the request, the response and the measurements were preserved.
+
+None of this evaluates the decision. A technically accepted change means that the change was executed as proposed and that the declared guards held. The HT02 unchanged condition shows the gap: the mix was the producer-approved reference, the agent changed it, and the system retained the change correctly by its own rules. Tightening the guards would not close this gap, because no guard can measure ``this mix was already right'' without information about intent that the system does not have. The gap lies in the decision and its inputs, not in the execution.
+
+The same holds for the decision gate. Every admitted proposal cited real observations and fell within its permitted bounds, and several of them justified the change with false statements about peaks or level relations. The gate verifies references, not reasoning. Structured outputs and strict parsing make the agent's claims inspectable; they do not make them true. This is consistent with the design principle that the \ac{AI} component only proposes (\autoref{sec:arch-proposal}). The results show that this principle limits the damage of a poor proposal but does not make the proposals good.
+
+HT04 shows the same separation at larger scale. As software, the pilot ran cleanly: 30 create-only runs, 79 recorded exchanges, 59 rendered and verified candidates, no retries, no recovery needed, every hash and count reproducible, and a separate recomputation of every distance agreeing to within $10^{-14}$\,dB. Measured against the owner's reference, the same runs moved away from it in almost every case, including the control that needed no change by that reference. The first result verifies the software. The second is the only evidence about reference recovery, and it is negative. Neither result is a listening judgement. The live HT02 feedback comparison shows the same split on the FL Studio route. Both arms executed, exported, verified and retained their edits correctly, and both departed from the reference.
+
+\section{Reference Recovery Is Not Perceptual Improvement}
+\label{sec:disc-reference}
+
+The reference error measures how far the Bass level moved towards one approved setting. It is useful for describing direction and size consistently across conditions, and it showed the departures from the reference on the unchanged conditions and the wrong-direction proposal unambiguously. It is not a measure of mix quality, for three reasons.
+
+First, it measures whole-clip RMS of one stem, a quantity that ignores time variation, spectral balance and loudness perception. Second, the reference is one acceptable setting chosen by one producer. Other settings may be equally good, The owner's non-blind remark that trial~001 still had ``slightly too much'' Bass agrees in direction with its remaining reference error of $+1.6$\,dB, but one such remark cannot confirm the measure. Third, the prepared conditions are fader offsets with a known correct value, a situation that rarely arises in real mixing.
+
+Two consequences follow. A change that halves a reference error is a partial level correction, not a 50\,\% improvement of the mix. And a claim of musical improvement requires listening evidence collected under controlled conditions (SR-07, D10). The development experiments have none, so the thesis can currently claim only reference-level movement and technical outcomes.
+
+HT04 replaces the level error with a spectral one: the log-spectral distance of the whole mix to the reference over sixth-octave bands (\autoref{eq:eval-lsd}). The same three reasons apply.
+\begin{itemize}
+	\item It weights every band equally, regardless of audibility or loudness.
+	\item The reference is one producer's balance.
+	\item A departure from that balance can be musically acceptable or even preferred.
+\end{itemize}
+Two further points make the HT04 distances hard to read as quality. The agent did not know the reference, and its intent did not ask it to restore anything. And the injections were idealised bells of the same family as the agent's tool, which changed little in two cases. ``Farther from the reference'' therefore means a larger spectral difference from one approved balance. Whether the edited mixes sound worse, better or the same was not assessed.
+
+\section{Baselines and Development Data Do Not Establish Superiority}
+\label{sec:disc-baselines}
+
+The passive comparators returned no change on every HT02 packet, because the screen found no candidate there. Their HT02 outcome was therefore fixed by the screen and says nothing about whether a deterministic policy can distinguish the conditions. On the HT02 unchanged condition they had zero error by construction, and on the altered conditions they kept the full offset. Comparing these numbers with the agent's results does not show that the agent outperformed or underperformed a credible controller. In HT03, the screened-fixed-cut policy would also have cut the unchanged condition, because the screen reported a candidate there. This suggests that the screen does not separate the conditions either.
+
+The development data add further limits. The prompt and the alternative explanation were formed on HT02, the conditions were prepared by the investigator, each HT01--HT03 condition received one call, and all variants of a project share their material. Temperature~0 did produce an identical repeat in HT03, but one repeat cannot show stability, and the E2 batches show that small differences in the request can change the direction. Taken together, the development results establish neither superiority nor inferiority of the agent. They identify failure modes, judged against the reference or the supplied evidence (edits of unchanged conditions, wrong directions, invariant amounts, unsupported claims), that the final comparison should measure against a documented deterministic policy on held-out material.
+
+\section{Scope Reached}
+\label{sec:disc-scope}
+
+The approved scope addresses three problem families (P1 masking, P2 buildup and resonance, P3 stereo and phase) with a contingency minimum of P1 implemented end-to-end and evaluated under all comparison conditions (\autoref{sec:intro-scope}). At the 4 December checkpoint, the only correction tool was track gain. This is superseded for the offline route: a single bounded bell equaliser slot per track is now implemented and was used in HT04 (ADR-062 to ADR-065). It acts on exported stems, not on a native FL Studio equaliser. Dynamic and stereo corrections are not implemented. P1 has an experimental measurement and screening rule but no qualified diagnosis. P2 and P3 have no implemented measurement or correction. The contingency minimum is not yet met, because no condition comparison has been run.
+
+The experiments reported here therefore concern a narrower question than the scope: whether an \ac{LLM} chooses appropriate gain changes for one track from level measurements and a direction-neutral intent, extended in HT04 to gain and bell-equaliser changes on two tracks from descriptive spectra. That question is relevant to RQ2, and its negative development results are a legitimate finding. It is not the approved research scope. Whether the final evaluation is narrowed to a gain decision study is a scope decision for the supervisor and the author. It has not been taken, and this draft does not take it.
 
 \section{Limitations}
 \label{sec:disc-limitations}
-\todo{Including the absence or scale of a listening assessment (D10).}
+
+\begin{itemize}
+	\item All results are development results on four house compositions, two of them (HT01, HT02) closely related, prepared and reviewed by the author. There is no held-out material and no calibration/evaluation split.
+	\item In HT01--HT03 each condition received one provider call (one exact repeat in HT03). The HT02 feedback comparison is a single pair. HT04 had two repeats per case and arm on one composition. No rate, stability or variability can be estimated (SR-05 not met).
+	\item HT04 is a single-composition offline pilot. Its five cases are dependent variants, its injections are idealised bells of the agent's own tool family, two of them barely changed the mix, and its scoring is a spectral distance to one hidden balance. The reference was not part of the agent's task.
+	\item One model (\texttt{claude-sonnet-4-6}) and one prompt family were used, and the prompt was developed on HT02.
+	\item No controlled listening assessment was conducted (D10). Owner remarks are informal and non-blind.
+	\item The reference error is a whole-clip RMS measure, computed post hoc against one reference setting.
+	\item The comparators were passive, chosen after the first HT02 trial and not executed; B1 as a credible deterministic controller does not yet exist.
+	\item The final comparison with B3 has not been run. Feedback rounds exist on both routes, for gain on the FL Studio route and for gain and equaliser offline. Native gain feedback was exercised once, in one pair whose first proposals already differed. HT04 gives descriptive E-1 versus E-F evidence on one composition, with feedback and budget confounded. Native FL Studio equaliser control is not implemented.
+	\item In the HT02 feedback comparison, the masking aggregate became unavailable after the edit, so the feedback packet carried levels but no masking comparison.
+	\item Live recovery after a rejected candidate was not observed. Export freshness and routing rest on operator declarations, and temporal alignment of exports was not measured.
+	\item Gain and, offline only, one bell equaliser slot per track are the correction tools. P2 and P3 have no diagnosis, and the P1 screen is uncalibrated and excludes the lowest model band.
+	\item The FL Studio route is calibrated for specific builds, projects and inserts only.
+\end{itemize}
+
+\section{Open Questions}
+\label{sec:disc-open}
+
+\begin{itemize}
+	\item Why were all fifteen proposals on HT02 material exactly 1.5\,dB in magnitude (E2, the live trials and the feedback comparison), and why did the amounts vary in HT03? Neither the records nor the tests establish a reason.
+	\item Would the agent refrain from changing an unchanged mix if the intent stated a target relation, and would that still be the research question of the thesis?
+	\item Does measured feedback after a change lead to stopping, reversing or compounding a first mistaken direction? In the one live pair, the feedback arm stopped at its first setting. That setting departed from the reference, and the masking aggregate was unavailable to the second call. One run cannot answer the question.
+	\item Which deterministic policy is credible enough to serve as B1, given that the current screen also flags an unchanged mix?
+	\item Can a feasible, controlled listening comparison be added at the scale of the final comparison?
+	\item Why did the agent never choose no change or abstention in 79 HT04 decisions, although the intent named both as normal outcomes, and would a stated target or a different packet change this?
+	\item Would injections that change the mix spectrum more, or an intent that names a balance to restore, give a different reference-recovery result? Either change would be a new, separately specified experiment, not a reanalysis of HT04.
+\end{itemize}

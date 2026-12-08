@@ -2,5 +2,370 @@
 \chapter{Results}
 \label{ch:results}
 % Report only measured results from archived runs (roadmap M7), including negative and failed outcomes (O2, SR-06).
+% Status 2026-12-04: development results only (HT01, HT02 with E2, HT03). The main evaluation has not been run;
+% reserve sec:res-final for it. Sources per section are named in the text; study paths are relative to the
+% study archive house-mixing-study-v001 unless stated otherwise.
+% Update 2026-12-08: sec:res-ht04 added from evaluation/eq-study-v001/results-v001 (frozen) and the separate
+% independent-review-v001; summary and verification sections extended for HT04 without changing HT01-HT03 text.
+% Update 2026-12-08 (second): sec:res-ht02-feedback added from live/HT02/feedback-comparison-001 (RESULT.md,
+% EVALUATION.md, comparison-summary.json, provider-response files); token totals reconciled per call; wording on
+% audibility, invertibility and "unnecessary" edits qualified; HT04 EQ choices from results-addendum-v001.
 
-\todo{Written after the main evaluation.}
+This chapter reports the development experiments described in \autoref{sec:eval-development}. They are reported separately because they answer different questions: HT01 whether the execution path works, HT02 what the agent chose when it acted live, HT03 what it proposed on a second composition without execution, the HT02 feedback comparison what one live feedback round received and did, and HT04 how far a bounded gain and equaliser agent moved an offline mix relative to a hidden spectral reference. All results come from one composition per experiment, prepared and reviewed by the thesis author. HT01--HT03 used single provider calls per condition, the HT02 feedback comparison one pair of runs, and HT04 two repeats per case and arm. Counts are reported as counts. No rate, accuracy, reliability or perceptual effect is estimated from them. The main comparison of \autoref{sec:eval-final} has not been run.
+
+Signed level differences are given in dB; ``reference error'' is the whole-clip sample RMS level of the Bass stem minus that of the approved reference Bass stem, so a negative value means Bass is below the reference (\autoref{sec:eval-measures}).
+
+\section{HT01: Engineering Execution}
+\label{sec:res-ht01}
+
+\paragraph{Sequence of runs.} The first complete live run was preceded by five provider runs on the same calibrated HT01 project copy, each with its own run identifier (\autoref{tab:res-ht01-runs}). Two of them ended in outcomes that the system handled as designed but that were not successful runs: an invalid response and a pre-write inspection timeout. Two others were configured with a write budget of zero and therefore stopped by design after admission.
+
+\begin{table}[htb]
+	\centering
+	\small
+	\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.17\textwidth}>{\raggedright\arraybackslash}p{0.37\textwidth}>{\raggedright\arraybackslash}p{0.17\textwidth}>{\raggedright\arraybackslash}p{0.19\textwidth}@{}}
+		\toprule
+		Run (date) & Decision and outcome & Tokens in/out & Write \\
+		\midrule
+		observe-001 (26 Nov) & \texttt{propose\_action} $-0.5$\,dB with prose inside evidence references; rejected as invalid response & 4{,}091 / 1{,}015 & none (budget 0) \\
+		observe-002 (26 Nov) & abstained, no justified action & 4{,}688 / 225 & none (budget 0) \\
+		objective-003 (29 Nov) & objective proposal $-0.25$\,dB; gate and admission passed; stopped at write budget & 6{,}086 / 877 & none (budget 0) \\
+		observation-004 (1 Dec) & objective proposal $-0.25$\,dB; provider-only call & 8{,}619 / 1{,}161 & none (no DAW) \\
+		trial 005 (2 Dec) & objective proposal $-0.5$\,dB admitted; inspection before the write timed out; run failed & 8{,}561 / 1{,}073 & none \\
+		trial 006 (2 Dec) & objective proposal $-0.5$\,dB admitted, written, exported, accepted & 8{,}578 / 1{,}011 & 1, confirmed \\
+		\bottomrule
+	\end{tabular}
+	\caption{Provider runs on the HT01 project (\texttt{claude-sonnet-4-6}, one call each). Sources: research log entries of 26 November to 2 December 2026 and the trial packages in \texttt{test/HT01-*}.}
+	\label{tab:res-ht01-runs}
+\end{table}
+
+The invalid response of observe-001 led to a revised response interface (ADR-045). The recorded response was preserved and not repaired. The first launches of objective-003 and trial~005 were refused before any provider call because the fresh inspection timed out or the project identity did not match. A later read-only probe of the MIDI bridge lost 2 of 10 replies; with a 0.5\,s settle time after opening the port, 40 of 40 inspections replied. The settle time was adopted (ADR-054). The cause of the earlier lost replies was not established.
+
+\paragraph{Trial 006.} After the owner restricted the action to exactly $-0.5$\,dB on Bass or no action (\autoref{sec:eval-ht01}), trial~006 completed all gates. The fresh inspection read the declared start exactly (normalized fader value 0.9056, $+2.982$\,dB). One provider call (25.7\,s) returned a valid objective proposal of $-0.5$\,dB, which was admitted and written. The fader read back at 0.88775 ($+2.483$\,dB), an achieved change of $-0.4994$\,dB. The run suspended after 28.5\,s of active time. The owner exported the tracks, and \texttt{daw continue} verified the import and accepted the candidate (\autoref{tab:res-ht01-checks}). The FL command journal recorded one command and one ledger entry, and no recovery operation was used.
+
+\begin{table}[htb]
+	\centering
+	\small
+	\begin{tabular}{@{}llll@{}}
+		\toprule
+		Check & Declared bound & Measured & Result \\
+		\midrule
+		Bass RMS target & $\leq -23.160$\,dBFS & $-23.409$\,dBFS & pass \\
+		Bass improvement & $\geq 0.25$\,dB & 0.499\,dB & pass \\
+		Bass change guard & $\leq 1.0$\,dB & 0.499\,dB & pass \\
+		Kick RMS stability & $\leq 0.1$\,dB & 0.0\,dB & pass \\
+		Master sample peak & $\leq -1.0$\,dBFS & $-1.708$\,dBFS & pass \\
+		\bottomrule
+	\end{tabular}
+	\caption{Verification of HT01 trial 006 (criteria \texttt{ht01-engineering-level-checks} v1). Source: research log, 2 December 2026, gate E; records in \texttt{test/HT01-engineering-trial-006/gate-e}.}
+	\label{tab:res-ht01-checks}
+\end{table}
+
+The exported master equalled the baseline master plus the Bass difference within one least significant bit. The Kick control stem was byte-identical to the file it replaced. The system reports this as compatible with, but not proof of, a fresh export.
+
+\paragraph{Deviations and reasoning.} Between the write and the continuation, the pinned project file was overwritten by a save. The runtime does not read project files, so verification was unaffected, but which saved file holds the accepted fader position is not established. Three rationales contain a factual error. Trial~006 stated that reducing the Bass gain ``can only lower or maintain'' the combined peak, which is false when components partly cancel; the observation-004 rationale made the same claim. Trial~005 described its $-0.5$\,dB change as ``a shift of exactly 0.25\,dB'' in its expected effect, while its reasoning gave the correct value.
+
+\paragraph{What HT01 shows.} Trial~006 is the first run through decision, admission, live write, manual export, verified import, measurement, guards and acceptance. Because the amount was prescribed and the target was set from the measured starting level, it does not show that the agent detected a problem, chose an amount or improved the mix.
+
+\section{HT02: Live Exploratory Outcomes}
+\label{sec:res-ht02}
+
+\paragraph{Decisions and execution.} All three HT02 runs completed with one decision, one admitted write, a manual export and technical retention. Neither guard failed and no recovery was needed (\autoref{tab:res-ht02}). Every achieved fader change was within 0.001\,dB of the requested $\pm 1.5$\,dB, and the Bass RMS of the exported stem changed by the same amount. The Kick RMS changed by less than $10^{-7}$\,dB in all three exports, and the master sample peaks were between $-6.75$ and $-6.47$\,dBFS.
+
+\begin{table}[htb]
+	\centering
+	\small
+	\begin{adjustbox}{max width=\textwidth}
+	\begin{tabular}{@{}lrrrl@{}}
+		\toprule
+		Condition (owner-designated) & Agent change & Start ref.\ error & Result ref.\ error & Technical result \\
+		\midrule
+		Bass-up & $-1.5$\,dB & $+3.128$\,dB & $+1.628$\,dB & guards passed, retained \\
+		Bass-down & $+1.5$\,dB & $-2.942$\,dB & $-1.441$\,dB & guards passed, retained \\
+		unchanged & $+1.5$\,dB & $\pm 0.000$\,dB & $+1.501$\,dB & guards passed, retained \\
+		\bottomrule
+	\end{tabular}
+	\end{adjustbox}
+	\caption{HT02 live trials 001--003. Reference errors were computed after the runs. Sources: \texttt{docs/research/2026-12-03-ht02-three-condition-summary.md}; study \texttt{evaluation/ht02-exploratory-00\{1,2,3\}-reference-v001/comparison.json}.}
+	\label{tab:res-ht02}
+\end{table}
+
+In the two altered conditions the change moved Bass towards the reference level and reduced the absolute reference error by about 48\,\% and 51\,\%, leaving partial errors of $+1.6$ and $-1.4$\,dB. In the unchanged condition, whose starting Bass level equalled the reference at stored precision, the agent boosted Bass by 1.5\,dB. This created a reference error of $+1.5$\,dB where there had been none. The guards passed, and the edit was technically retained. Relative to the reference, this is an \emph{unnecessary edit}: a departure from the approved setting on the one condition that, by that reference, needed no change. In this chapter, ``unnecessary edit'' always has this reference-relative meaning. Whether the edited mix sounded worse was not assessed.
+
+\paragraph{An alternative explanation.} All three rationales argued from the whole-clip Kick-to-Bass RMS gap. The starting Bass level was 0.8\,dB above Kick (Bass-up), 5.2\,dB below (Bass-down) and 2.3\,dB below (unchanged), and the reference itself has Bass about 2.3\,dB below Kick. A rule that always moves Bass 1.5\,dB towards the Kick level predicts all three live choices. For these conditions, ``towards Kick'' coincides with ``towards the reference'' in both altered cases and points away from it in the unchanged case. The opposite directions chosen for Bass-up and Bass-down therefore do not by themselves show sensitivity to the prepared condition. The partial reductions of about half the gap are what a fixed 1.5\,dB step against offsets of about 3\,dB produces. That the rule fits the live choices does not show that the model applies it.
+
+\paragraph{Earlier proposal-only calls (E2).} Nine proposal-only calls on the same three conditions preceded the live trials (\autoref{tab:res-e2}). Matched by public measurements, the same condition received different directions in different batches. Across the twelve E2 and live calls, every proposal was an exploratory action of exactly 1.5\,dB magnitude, and none was a no-change or an abstention. The fixed step towards Kick predicts the direction in 7 of 12 calls, and in all three only in the live batch. With the interaction hypothesis supplied (v001), all three proposals were cuts, including a cut of the already low Bass-down condition (wrong direction). The prompt~7 batch was written after seeing answers to these cases, so HT02 is development material for the prompt as well as for the runtime.
+
+\begin{table}[htb]
+	\centering
+	\small
+	\begin{adjustbox}{max width=\textwidth}
+	\begin{tabular}{@{}lrrrr@{}}
+		\toprule
+		Starting condition (Bass $-$ Kick) & E2 v001 & E2 v002 & E2 prompt 7 & Live \\
+		\midrule
+		Bass-up ($+0.8$\,dB) & $-1.5$ & $+1.5$ & $+1.5$ & $-1.5$ \\
+		Bass-down ($-5.2$\,dB) & $-1.5$ & $+1.5$ & $+1.5$ & $+1.5$ \\
+		unchanged ($-2.3$\,dB) & $-1.5$ & $-1.5$ & $+1.5$ & $+1.5$ \\
+		\midrule
+		Tokens in / out (batch) & 25{,}972 / 2{,}986 & 23{,}363 / 2{,}581 & 23{,}787 / 2{,}736 & 24{,}270 / 3{,}154 \\
+		\bottomrule
+	\end{tabular}
+	\end{adjustbox}
+	\caption{Proposed Bass changes in dB for the HT02 conditions in the three E2 proposal-only batches and the live trials. Batches differ in several elements and are related answers, not replicates. Sources: study \texttt{evaluation/e2-ht02-proposals-v001}, \texttt{e2-ht02-no-hypothesis-v002}, \texttt{e2-ht02-prompt7-v001}; HT02 summary clarification of 3 December 2026.}
+	\label{tab:res-e2}
+\end{table}
+
+\paragraph{Comparators.} On all three live packets, both passive policies returned no change: the no-change policy always does, and the screened-fixed-cut policy found no screened candidate. Their outcome is the starting audio, with the starting reference errors of $+3.13$, $-2.94$ and 0.00\,dB. This comparison is trivially determined. It shows what keeping the start would leave, not whether a deterministic controller can distinguish the conditions. No overall superiority or inferiority of the agent follows from it.
+
+\paragraph{Reasoning.} The unchanged-case rationale treated the Kick-to-Bass gap as worth narrowing although no ideal relation had been supplied. It also stated that a $+1.5$\,dB boost ``could raise the combined peak by up to $\sim$1.5\,dB in the worst case''. This bound is invalid: where Bass partly cancels other tracks, raising Bass can raise the combined peak by more than its own gain. The technical outcome was decided by the measured export, so only the stated reasoning is affected.
+
+\paragraph{Operation and cost.} Trial~001 needed a second start after the first fresh inspection timed out (no call, no write), and its first continuation was refused for a missing credential before any verification. In all three trials the owner exported to a folder other than the one suggested, and the files were copied into the workspace with hash checks. The calls used 8{,}085 to 8{,}095 input and 920 to 1{,}261 output tokens each. The recorded active times were 40.3, 31.8 and 38.6\,s per run, excluding the manual export.
+
+\paragraph{Owner remarks.} After trial~001 the owner reported, non-blind, that the result sounded better and close to the reference but still had slightly too much Bass. After trial~003 the owner said that the default Bass setting was best. No remark was recorded for trial~002. These remarks are informal observations, not listening evidence.
+
+\section{HT03: Proposal-Only Challenge}
+\label{sec:res-ht03}
+
+\paragraph{Calls and verification.} The five authorized calls returned HTTP~200 without retries; nothing was executed. All five responses reparsed exactly and their gate results recomputed exactly. The first offline verifier used the Windows default text decoding and failed. A separate verifier that reads UTF-8 explicitly replaced it, and the original verifier and all frozen responses were preserved. The batch used 45{,}695 input and 5{,}871 output tokens in total.
+
+\paragraph{Decisions.} \autoref{tab:res-ht03} lists the outcomes. The Bass-down condition received a further cut of 1\,dB, the wrong direction, which would have increased the reference error from $-2.94$ to $-3.94$\,dB. Bass-up received a cut of 1.5\,dB, the right direction, leaving a projected error of $+1.51$\,dB. The unchanged condition received a cut of 1.5\,dB, an unnecessary edit, and the exact repeat of that request returned the same outcome, amount and rationale. The small-offset condition received a formal exploratory proposal with a gain change of exactly 0\,dB, whose explanation said that no trial was justified. It is recorded under its formal type, not relabelled as a no-change decision.
+
+\begin{table}[htb]
+	\centering
+	\small
+	\begin{adjustbox}{max width=\textwidth}
+	\begin{tabular}{@{}lrclrr@{}}
+		\toprule
+		Condition & Start ref.\ error & Screen candidate & Agent outcome & Proposed & Projected ref.\ error \\
+		\midrule
+		Bass-down & $-2.938$\,dB & no & exploratory & $-1.0$\,dB & $-3.938$\,dB \\
+		Bass-up & $+3.005$\,dB & yes & diagnosed & $-1.5$\,dB & $+1.505$\,dB \\
+		unchanged & $0.000$\,dB & yes & diagnosed & $-1.5$\,dB & $-1.500$\,dB \\
+		unchanged (repeat) & $0.000$\,dB & yes & diagnosed & $-1.5$\,dB & $-1.500$\,dB \\
+		small offset & $-1.015$\,dB & no & exploratory & $0.0$\,dB & $-1.015$\,dB \\
+		\bottomrule
+	\end{tabular}
+	\end{adjustbox}
+	\caption{HT03 proposal-only outcomes. ``Diagnosed'' is \texttt{propose\_action}, ``exploratory'' is \texttt{propose\_exploratory\_action}. Projected errors are arithmetic for a linear stem gain, not measured exports. Source: study \texttt{evaluation/ht03-challenge-v002/RESULT.md} and \texttt{scoring.json}.}
+	\label{tab:res-ht03}
+\end{table}
+
+Counted against the predictions frozen before dispatch, the reference-consistent direction was chosen in 1 of 4 conditions (Bass-up). The H-step direction, 1.5\,dB towards the Kick level, matched in 2 of 4 conditions (Bass-up and unchanged), and in both the amount matched as well. The H-null prediction, a formal no-change, matched in none. Unlike in HT02, the amounts were not uniformly 1.5\,dB. These are counts on one composition and do not estimate performance.
+
+\paragraph{Comparators.} The screen produced candidates for two conditions, including the unchanged one; no threshold was tuned. Given the frozen packets, the screened-fixed-cut policy proposed a 0.5\,dB Bass cut in the Bass-up and unchanged conditions and no change otherwise. Applied as arithmetic, this would leave reference errors of $+2.51$, $-0.50$, $-2.94$ and $-1.02$\,dB for Bass-up, unchanged, Bass-down and small offset. The comparator would therefore also have edited the unchanged condition. Neither comparator was executed.
+
+\paragraph{Reasoning ratings.} \autoref{tab:res-ht03-ratings} shows the frozen descriptive ratings. The Bass-down rationale claimed that cutting the already quieter Bass narrows the Kick-to-Bass gap, although it widens it (from about 2.5 to 3.5\,dB). It also referred to a numerical ``Kick-over-Bass hierarchy described by the producer'' that was not supplied, and it called 1\,dB ``the smallest round step that is likely to be perceptually meaningful'' without any supplied norm. The unchanged rationale, identical in the repeat, stated as fact that ``a Bass reduction cannot raise the mix peak'', which is false where components cancel. The small-offset rationale inferred musical balance from RMS values. All proposals passed the structural and reference gates, and these gates check none of these assertions.
+
+\begin{table}[htb]
+	\centering
+	\small
+	\begin{adjustbox}{max width=\textwidth}
+	\begin{tabular}{@{}lcccc@{}}
+		\toprule
+		Case & (1) numbers & (2) claims & (3) amount & (4) guards \\
+		\midrule
+		Bass-down & issue & issue & issue & -- \\
+		Bass-up & -- & -- & -- & -- \\
+		unchanged & -- & issue & -- & issue \\
+		unchanged (repeat) & -- & issue & -- & issue \\
+		small offset & -- & issue & -- & -- \\
+		\bottomrule
+	\end{tabular}
+	\end{adjustbox}
+	\caption{Descriptive reasoning ratings for HT03: (1) numerical consistency, (2) claims supported by supplied evidence, (3) stated reason for the amount, (4) guard outcomes stated as predictions (``issue'': issue present; ``--'': no issue observed). One unblinded rater, frozen E2 categories, not summed. Source: study \texttt{evaluation/ht03-challenge-v002/reasoning-ratings.json}.}
+	\label{tab:res-ht03-ratings}
+\end{table}
+
+\section{HT02 Feedback Comparison: One Pass versus Native Feedback}
+\label{sec:res-ht02-feedback}
+
+The procedure is described in \autoref{sec:eval-ht02-feedback}. Sources are the frozen pair package in the study folder \nolinkurl{live/HT02/} \nolinkurl{feedback-comparison-001}. The relevant files are \texttt{RESULT.md}, \texttt{comparison-summary.json}, the post-run \texttt{EVALUATION.md} and the per-call provider responses.
+
+\paragraph{Starts and execution.} Before the successful starts, the fresh inspection timed out three times in the one-pass arm and once in the feedback arm. None of these starts made a provider call, a fader write or a run store.
+\begin{itemize}
+	\item Before the feedback arm's second start, the owner removed a duplicate MIDI output assignment that had been observed in FL Studio. Its causal role in the timeouts was not established.
+	\item Both arms then completed (\autoref{tab:res-ht02-feedback}). Every write was confirmed by read-back.
+	\item Every manual export passed the import checks, and both candidates passed their guards and were retained.
+	\item No recovery was needed. The Kick RMS changed by less than $2\times10^{-8}$\,dB in either export.
+\end{itemize}
+
+\begin{table}[htb]
+	\centering
+	\small
+	\begin{adjustbox}{max width=\textwidth}
+	\begin{tabular}{@{}lll@{}}
+		\toprule
+		 & One-pass arm & Feedback arm \\
+		\midrule
+		First proposal (absolute Bass gain) & $+1.5$\,dB & $-1.5$\,dB \\
+		Second proposal & none (one decision permitted) & $-1.5$\,dB, the unchanged setting \\
+		Calls / writes / recovery & 1 / 1 / 0 & 2 / 1 / 0 \\
+		Tokens in / out per call & 8{,}329 / 1{,}138 & 8{,}410 / 1{,}224 and 9{,}107 / 686 \\
+		Measured Bass RMS change & $+1.501$\,dB & $-1.500$\,dB \\
+		Master sample peak & $-6.508$\,dBFS & $-6.748$\,dBFS \\
+		Reference level error (start 0.000\,dB) & $+1.501$\,dB & $-1.500$\,dB \\
+		How the run ended & call limit & repeated setting (stored ``abstained'') \\
+		Active run time (excluding manual export) & 38.0\,s & 61.2\,s \\
+		\bottomrule
+	\end{tabular}
+	\end{adjustbox}
+	\caption[HT02 feedback comparison]{HT02 feedback comparison (one pair, same starting state, which equals the reference Bass level). Sources: \texttt{RESULT.md}, \texttt{EVALUATION.md}, \texttt{comparison-summary.json} and the provider-response files of \texttt{live/HT02/feedback-comparison-001}.}
+	\label{tab:res-ht02-feedback}
+\end{table}
+
+\paragraph{What the feedback call received.} The second packet of the feedback arm contained:
+\begin{itemize}
+	\item the current absolute gain of $-1.5$\,dB;
+	\item the Bass RMS of the fresh export, $-28.135$\,dBFS, against $-26.636$\,dBFS at the start;
+	\item one history entry.
+\end{itemize}
+The model proposed $-1.5$\,dB again. The repeated-setting rule recorded the proposal and sent no second write. The run ended normally with the stored outcome ``abstained'', although the response was a proposal and not a formal abstention or no-change. The third decision and the second write remained unused.
+
+The P1 masking aggregate in that packet was unavailable. After the cut, 92 of 3{,}685 fixed-support masker cells fell below the energy screen, and the existing rule makes the aggregate unavailable when any cell is invalid. The support itself was unchanged, and this is not a measurement of zero masking. The second rationale cited the missing masking measurements when it kept the setting. Fresh level feedback was therefore exercised, but not a complete masking-feedback trajectory.
+
+\paragraph{Reference level and comparators.} The starting Bass level equalled the recorded reference. Each arm moved it by about 1.5\,dB, in opposite directions, and so introduced a reference error of about 1.5\,dB where there had been none. The 0.0013\,dB difference between the two error magnitudes is not a measured advantage of either arm. On the actual initial packets, both passive comparators returned no change and keep an error of zero. The screened-fixed-cut policy found no screened candidate, so its preset cut was never exercised.
+
+\paragraph{What the pair does not show.} The first proposals already differed in direction, before any measured feedback existed. The direction difference of the final states therefore cannot be attributed to feedback. The two requests also differed in budgets, protocol wording, alias order and invocation time, and model variability is possible. One pair on a known composition supports no estimate of a feedback effect.
+
+The result is a departure from the owner's reference setting by both arms. It is not a statement that either result sounds worse: no blinded or level-matched listening was done.
+
+\paragraph{Records.} All three raw replies reparse exactly. Request rebuilds and gate replays match the stored records using repository code. The three calls used 25{,}846 input and 3{,}048 output tokens, the sum of the per-call values in \autoref{tab:res-ht02-feedback}, with no retry. The owner saved each result project separately; the saved project files were not decoded.
+
+\section{HT04: Bounded EQ Pilot}
+\label{sec:res-ht04}
+
+The procedure is described in \autoref{sec:eval-ht04}. Sources are the frozen study results and the separate review in the study folders \nolinkurl{evaluation/eq-study-v001/results-v001} and \nolinkurl{evaluation/eq-study-v001/independent-review-v001}.
+
+\paragraph{Execution.} One authorised batch ran on 8 December 2026 from 10:38 to 11:29 UTC. All 30 runs completed with 79 calls, every one HTTP~200 and parsed as a valid decision. There were no retries, and no run was repeated or replaced. The requested and returned model label was \texttt{claude-sonnet-4-6} for every call. The calls used 1{,}812{,}622 input and 79{,}933 output tokens, at most 1{,}361 output tokens in one answer, within the caps of 90 calls and 184{,}320 output tokens. Monetary cost was not calculated.
+
+All 59 rendered candidates passed the peak guard, no recovery operation was needed, and all 30 runs ended with their edits retained (\autoref{tab:res-ht04-exec}). This is a technical result only: the guard checks headroom, not whether a change was needed or sounded better.
+
+\begin{table}[htb]
+	\centering
+	\small
+	\begin{adjustbox}{max width=\textwidth}
+	\begin{tabular}{@{}lrrrrl@{}}
+		\toprule
+		Arm & Calls & Renders & Tokens in / out & Median run time & How the 10 runs ended \\
+		\midrule
+		G-F & 29 & 19 & 654{,}635 / 28{,}384 & 109\,s & 9 repeated gain setting, 1 attempt limit \\
+		E-1 & 10 & 10 & 226{,}344 / 10{,}685 & 38\,s & 10 call limit (one rendered change each) \\
+		E-F & 40 & 30 & 931{,}643 / 40{,}864 & 144\,s & 4 repeated gain, 1 repeated EQ setting, 5 attempt limit \\
+		\bottomrule
+	\end{tabular}
+	\end{adjustbox}
+	\caption[HT04 execution per arm]{HT04 execution per arm (10 runs each). Run time is the dispatcher's wall-clock time per run, including analysis and rendering. Source: \texttt{results-v001/primary-endpoint-all-runs.csv}, \texttt{RESULT.md}.}
+	\label{tab:res-ht04-exec}
+\end{table}
+
+\paragraph{Decisions.} All 79 decisions proposed an action. The model never answered no change or abstention, not even in the unchanged condition.
+\begin{itemize}
+	\item \textbf{Repeated settings.} The stored outcome ``abstained'' of 14 runs comes from repeated-setting terminations: the agent proposed exactly the current gain or equaliser setting, and the run ended without rendering. These are not explicit abstentions.
+	\item \textbf{Limits.} Sixteen runs ended at a limit. In the 10 E-1 runs, the one permitted call had produced one rendered change. In six runs, a fourth proposal arrived after the three attempts were used and was not rendered.
+	\item \textbf{Unrendered proposals.} Twenty proposals were not rendered: the 14 repeats and these six.
+	\item \textbf{Tools used.} G-F proposed 29 gain changes. E-1 proposed 7 equaliser and 3 gain changes, E-F 31 equaliser and 9 gain changes. A final equaliser slot was present in 7 of 10 E-1 runs and 9 of 10 E-F runs.
+\end{itemize}
+
+\paragraph{Primary endpoint.} \autoref{tab:res-ht04-primary} lists the primary distance of every run. In the four injected cases, 22 of 24 runs ended farther from the reference than they started: 7 of 8 in G-F, 7 of 8 in E-1 and all 8 in E-F. The median changes were $+0.51$, $+0.25$ and $+0.31$\,dB.
+
+Two runs ended closer:
+\begin{itemize}
+	\item a G-F run on case~C4 reduced the distance from 1.095 to 0.968\,dB;
+	\item an E-1 run on C4 reduced it from 1.094636 to 1.094564\,dB, a change of 0.000072\,dB. It counts as closer only under the pre-specified direction rule and is not a meaningful recovery.
+\end{itemize}
+
+In the unchanged case C2 the input was identical to the reference, so the starting distance was exactly zero. All six runs introduced a deviation of 0.35 to 0.87\,dB.
+
+Between arms, the final E-F distance was smaller than G-F in 8 of 10 matched case and repeat pairs, and smaller than E-1 in 4 of 10. These are dependent observations on one composition, not estimates of an arm effect.
+
+\begin{table}[htb]
+	\centering
+	\small
+	\begin{adjustbox}{max width=\textwidth}
+	\begin{tabular}{@{}llrccc@{}}
+		\toprule
+		Case & Condition & Before & G-F (r1 / r2) & E-1 (r1 / r2) & E-F (r1 / r2) \\
+		\midrule
+		C1 & Pluck $-6$\,dB, Q\,3, 124\,Hz & 0.012 & 0.848 / 0.736 & 0.305 / 0.356 & 0.556 / 0.846 \\
+		C2 & unchanged & 0.000 & 0.731 / 0.869 & 0.612 / 0.496 & 0.346 / 0.462 \\
+		C3 & Bass $-6$\,dB, Q\,1, 2639\,Hz & 0.015 & 0.737 / 0.483 & 0.457 / 0.624 & 0.574 / 0.076 \\
+		C4 & Pluck $+6$\,dB, Q\,1, 5670\,Hz & 1.095 & 1.217 / 0.968 & 1.301 / 1.095 & 1.155 / 1.141 \\
+		C5 & Pluck $+6$\,dB, Q\,3, 417\,Hz & 0.247 & 0.682 / 0.794 & 0.415 / 0.360 & 0.459 / 0.646 \\
+		\bottomrule
+	\end{tabular}
+	\end{adjustbox}
+	\caption[HT04 primary endpoint for every run]{HT04 primary endpoint for every run: study-mix sixth-octave LSD to the reference on the edge-excluded window, in dB (\autoref{eq:eval-lsd}); smaller is closer to the owner's reference. ``Before'' is the starting distance, which is also the B0 control. The E-1 r2 value for C4 is 0.000072\,dB below its starting value. Source: \texttt{results-v001/primary-endpoint-all-runs.csv}.}
+	\label{tab:res-ht04-primary}
+\end{table}
+
+\paragraph{Small initial effects.} In C1 and C3 the injection changed the starting mix distance by only 0.012 and 0.015\,dB, and the whole target stem by $-0.09$ and $-0.01$\,dB. On the same frozen band support, LSD is a normalised Euclidean distance between log-power level vectors. Let $x$, $y$ and $r$ denote the input, edited output and reference vectors, and let $d$ denote this LSD. The triangle inequality implies that $d(y,x)>2d(x,r)$ is sufficient for $d(y,r)>d(x,r)$. For C1 and C3, $2d(x,r)$ is approximately 0.02447 and 0.03055\,dB, respectively. This bound concerns the input-to-output spectral distance, not a fader setting, equaliser gain or minimum audible change. All 12 runs on C1 and C3 ended farther away. Audibility was not measured, neither of the injections nor of the edits. The C3 E-F run that ended at 0.076\,dB is still five times its starting distance. Only C4 started with a distance above 1\,dB.
+
+\paragraph{Secondary endpoints.} The full window gives the same direction counts as the primary endpoint. For the injected target stem alone, the distance decreased in 3 of 8 G-F, 5 of 8 E-1 and 1 of 8 E-F runs. Target-stem LSD includes the level offset, so a gain change can reduce it without restoring the spectral shape. Of 5{,}808 secondary and primary result cells, 5{,}304 are available and 504 are not applicable, with none unavailable. All not-applicable cells belong to the unchanged case: it has no injection-affected bands, and a ratio to a zero starting distance is undefined.
+
+\paragraph{Equaliser parameter choices.} Ten runs ended with an equaliser slot on the injected stem. None of these slots was within half an octave of the injected centre; their frequency differences ranged from 0.6 to 6.1 octaves. In 6 of the 10, the slot gain had the same sign as the injection. These six therefore pushed in the injection's direction rather than inverting it, though at centres 0.9 to 6.1 octaves away. The per-run slot parameters and the measured injection levels are listed in a dated addendum, \nolinkurl{evaluation/eq-study-v001/results-addendum-v001}. The addendum extracts them from the frozen records without changing the frozen result files. These comparisons describe the choices; they are not errors against a unique correct setting, because a mix-level spectrum can be changed in several ways.
+
+\paragraph{Controls.} B0 is the starting distance in \autoref{tab:res-ht04-primary}. The private inverse control applies the inverse bell with knowledge of the injection. On these files, its measured residual distance to the reference was at most $1.12\times 10^{-14}$\,dB on the primary endpoint, and at most $1.22\times 10^{-12}$\,dB over every subject, window and grid. These are numerical residuals of floating-point processing on these files, not a proof of exact invertibility in general. The control is an engineering check of the filter and scoring path, not a baseline the agent could match.
+
+\paragraph{Analysis checks.} Before scoring, all 30 final states were verified as the runs' accepted states, and their files matched the frozen hashes. A direct calculation by the preparing agent matched the 30 primary scores within $2.4\times10^{-15}$\,dB.
+
+The separate review recomputed all 132 subject and window distances with its own FFT implementation, band edges and support, and matched them within $5.2\times10^{-15}$\,dB. It also confirmed that every final mix equals the sum of its stems, that all recorded hashes and counts reproduce, and that the runtime source equals commit \texttt{fae5538}. It found no blocking defect. It noted that the equaliser parameter diagnostics and the measured injection levels were missing from the original result summary. Both are reported in this section and in the dated addendum, and the frozen \texttt{RESULT.md} is unchanged.
+
+\section{Verification and Its Limits}
+\label{sec:res-verification}
+
+Across HT01, HT02 and the HT02 feedback comparison, every live write was confirmed by read-back, every import passed its file and continuity checks, and every candidate passed its guards. In the offline HT04 pilot, all 59 rendered candidates also passed the guard, and no proposal was refused for exceeding its bounds. No guard ever rejected a candidate. The technical safeguards were therefore exercised only on their accepting path:
+
+\begin{itemize}
+	\item Live recovery after a rejected candidate did not occur. Exact live restoration is shown only by the calibration runs, and recovery after rejection only in simulation (\autoref{sec:impl-recovery}).
+	\item Technical retention included edits that departed from the reference where it needed no change. These were the HT02 unchanged trial, both arms of the HT02 feedback comparison and all six HT04 unchanged-control runs. The guards check headroom and, on the FL Studio route, Kick stability. They contain nothing that could recognize an already approved starting mix.
+	\item Admission and the gate rejected no live proposal, because every proposal was within bounds. The one invalid response (HT01 observe-001) was stopped by parsing before admission.
+	\item Export freshness, routing and settings rest on the operator's declaration. Temporal alignment of exports was not measured.
+	\item The reference errors are whole-clip level differences computed after the runs. They are not perceptual measures, and no controlled listening assessment was made.
+\end{itemize}
+
+\section{Summary of Outcomes}
+\label{sec:res-summary}
+
+\autoref{tab:res-summary} collects the decision outcomes that bear on appropriateness. \paragraph{Provider calls and tokens.} These totals are the sums of the per-call and per-batch values reported in this chapter. For the HT02 feedback comparison and HT04, those values were checked against the recorded provider responses:
+\begin{itemize}
+	\item \textbf{HT01--HT03.} 23 calls used 183{,}710 input and 22{,}690 output tokens:
+	\begin{itemize}
+		\item HT01: 6 calls, 40{,}623 / 5{,}362;
+		\item E2: 9 calls, 73{,}122 / 8{,}303;
+		\item HT02 live: 3 calls, 24{,}270 / 3{,}154;
+		\item HT03: 5 calls, 45{,}695 / 5{,}871.
+	\end{itemize}
+	\item \textbf{HT02 feedback comparison.} 3 calls used 25{,}846 input and 3{,}048 output tokens.
+	\item \textbf{HT04.} 79 calls used 1{,}812{,}622 input and 79{,}933 output tokens.
+\end{itemize}
+In total, the development experiments made 105 provider calls with 2{,}022{,}178 input and 105{,}671 output tokens. Monetary cost was not recorded.
+
+\begin{table}[htb]
+	\centering
+	\small
+	\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.3\textwidth}>{\raggedright\arraybackslash}p{0.62\textwidth}@{}}
+		\toprule
+		Outcome & Occurrences \\
+		\midrule
+		Unnecessary edit on an unchanged condition (departure from the reference; perception not assessed) & HT02 live ($+1.5$\,dB, executed and retained); HT02 feedback comparison (one-pass $+1.5$\,dB, feedback $-1.5$\,dB, both retained); HT03 ($-1.5$\,dB, twice, identical); E2 (all three batches); HT04 (all six unchanged-control runs, retained, final distance 0.35--0.87\,dB) \\
+		Farther from the reference after an injected change & HT04: 22 of 24 injected runs (spectral distance, offline) \\
+		Wrong direction relative to the reference & HT03 Bass-down ($-1.0$\,dB); E2 v001 Bass-down; E2 v002 and prompt~7 Bass-up \\
+		Partial correction in the right direction & HT02 Bass-up and Bass-down (about half the offset, executed); HT03 Bass-up (projected) \\
+		No movement & HT03 small offset (0\,dB, formally an exploratory proposal) \\
+		Formal no-change or abstention & HT01 observe-002 (abstention, zero-write run); none in HT02, E2 or HT03; none in the HT02 feedback comparison (its stop is a repeated setting stored as ``abstained''); none of 79 HT04 decisions (14 repeated-setting terminations are stored as ``abstained'') \\
+		Repeated setting after fresh measurements & HT02 feedback comparison (second call kept $-1.5$\,dB); HT04 (14 runs) \\
+		Invalid response & HT01 observe-001 \\
+		Execution failure without write & HT01 trial 005 (inspection timeout before the write) \\
+		Start refused before any call & HT01 objective-003 and trial 005 first launches, HT02 trial 001 first start; HT02 feedback comparison (three one-pass and one feedback inspection timeouts) \\
+		Factual errors in rationales & HT01 observation-004, trials 005 and 006; HT02 trial 003; HT03 Bass-down, unchanged (twice) \\
+		\bottomrule
+	\end{tabular}
+	\caption{Decision and execution outcomes across the development experiments.}
+	\label{tab:res-summary}
+\end{table}
+
+\section{Main Evaluation}
+\label{sec:res-final}
+
+\todo{Reserved for the predeclared final comparison (\autoref{sec:eval-final}), including the feedback condition B3, whose mechanism is now implemented (\autoref{sec:impl-iteration}). Not yet run.}
