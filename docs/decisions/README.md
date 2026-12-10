@@ -91,3 +91,5 @@ One file per decision, named `NNNN-short-title.md`. Accepted ADRs are not edited
 - [ADR-064: Verified-file descriptive band-spectrum observations](0064-file-band-spectrum-observations.md) — Proposed; E2e.
 
 - [ADR-065: Owned audited offline gain/EQ runtime](0065-owned-offline-eq-runtime.md) — Proposed; E2f.
+
+- [ADR-066: Read-only objective gain calculator](0066-read-only-objective-gain-calculator.md) - Proposed; C1 pure library, no runtime/provider activation.

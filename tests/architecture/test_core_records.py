@@ -28,6 +28,7 @@ RECORDS_DIR = CORE_DIR / "records"
 
 # Migration plan, section 3: each records module may import only the records modules listed for it.
 ALLOWED_RECORD_IMPORTS = {
+    "objective_calculation": {"identifiers", "invariants", "observation", "verification"},  # C1, 2026-12-10
     "provider_run": {"decision_exchange", "identifiers", "invariants", "masking_diagnosis"},
     "decision_evidence": {"decision", "decision_exchange", "invariants", "results"},
     "masking_diagnosis": {"identifiers", "invariants", "masking_measurement", "verification_evidence"},
@@ -254,6 +255,16 @@ ALLOWED_RECORD_IMPORTS = {
 
 # G9: the complete public inventory, owner module -> public names (type aliases included).
 INVENTORY = {
+    "objective_calculation": (
+        "OBJECTIVE_GAIN_ALGORITHM",
+        "ObjectiveGainStatus",
+        "ObjectiveGainReason",
+        "ProjectedConditionStatus",
+        "ObjectiveGainInputs",
+        "ProjectedObjectiveCondition",
+        "ObjectiveGainProjection",
+        "ObjectiveGainCalculation",
+    ),  # C1: additive read-only calculation reports, 2026-12-10
     "provider_run": (
         "ProviderRunBinding",
         "DawAgentBinding",

@@ -34,6 +34,7 @@ ALLOWED_PACKAGES = {
 
 # Behavior modules and their public names (G9 for behavior); private helpers are not listed.
 BEHAVIOR_INVENTORY = {
+    "loop.objective_calculation": ("calculate_objective_gain", "project_objective_gain"),  # C1, 2026-12-10
     "ports.decision_evidence": ("DecisionEvidenceSource",),
     "diagnosis.masking": (
         "diagnose_masking",
