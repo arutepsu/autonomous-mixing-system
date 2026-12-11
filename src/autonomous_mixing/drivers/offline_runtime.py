@@ -30,49 +30,15 @@ from autonomous_mixing.adapters.rendering.gain_mix import ProcessingLimits
 from autonomous_mixing.adapters.rendering.run_renderer import FileRunRenderer
 from autonomous_mixing.adapters.rendering.state_integrity import FileStateIntegrityInspector
 from autonomous_mixing.core.loop.coordinator import run
-from autonomous_mixing.core.ports.coordinator_runtime import validate_diagnosis_response
 from autonomous_mixing.core.records.acceptance import AcceptedReference
 from autonomous_mixing.core.records.coordinator_runtime import RunRequest
 from autonomous_mixing.core.records.decision_exchange import canonical_json
-from autonomous_mixing.core.records.diagnosis import (
-    DiagnosisCoverage,
-    DiagnosisCoverageStatus,
-    DiagnosisReport,
-    ProblemFamily,
-)
-from autonomous_mixing.core.records.identifiers import DiagnosisCoverageId
 from autonomous_mixing.core.records.invariants import require_instance, require_text
 from autonomous_mixing.core.records.provider_run import OfflineAgentBinding
 from autonomous_mixing.core.records.results import Success
 from autonomous_mixing.core.records.run_trace import TerminalSnapshot
 from autonomous_mixing.drivers.decision_evidence import ConfiguredDecisionEvidenceSource
-
-
-class _DescriptiveDiagnosis:
-    """Explicit absence of configured methods, not a detector or an all-clear."""
-
-    def __init__(self, identities):
-        self.identities = identities
-
-    def diagnose(self, request):
-        report = DiagnosisReport(
-            request.state.project_id,
-            request.state.revision,
-            tuple(
-                DiagnosisCoverage(
-                    DiagnosisCoverageId(self.identities.next_token()),
-                    family,
-                    request.scope,
-                    DiagnosisCoverageStatus.UNAVAILABLE,
-                    None,
-                    "No fault-diagnosis method is configured in this descriptive offline run. Measurements may inform exploration; this is not an all-clear.",
-                )
-                for family in ProblemFamily
-            ),
-            (),
-        )
-        validate_diagnosis_response(request, report)
-        return Success(report)
+from autonomous_mixing.drivers.offline_descriptive import DescriptiveDiagnosis as _DescriptiveDiagnosis
 
 
 def _settings(roots, limits, maximum):

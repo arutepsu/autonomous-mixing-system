@@ -46,6 +46,7 @@ from autonomous_mixing.core.records.provider_run import (
     DawHypothesisAgentBinding,
     HypothesisProviderRunBinding,
     OfflineAgentBinding,
+    OfflineObjectiveAgentBinding,
     ProviderRunBinding,
 )
 from autonomous_mixing.core.records.rendering import (
@@ -277,6 +278,8 @@ class RunRequest:
                 raise ValueError(f"unsupported provider binding type {kind.__name__}")
             if kind is OfflineAgentBinding and self.daw_session is not None:
                 raise ValueError("the offline provider binding cannot own a DAW session")
+            if kind is OfflineObjectiveAgentBinding and self.daw_session is not None:
+                raise ValueError("the offline objective provider binding cannot own a DAW session")
             if kind is DawHypothesisAgentBinding and self.daw_session is None:
                 raise ValueError("the owned hypothesis binding needs a DAW session")
         require_instance(self.run_id, RunId, "RunRequest.run_id")

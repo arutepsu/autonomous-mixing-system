@@ -130,5 +130,35 @@ class OfflineAgentBinding(ProviderRunBinding):
         _require_runtime_settings(self.runtime_settings)
 
 
+@dataclass(frozen=True)
+class OfflineObjectiveAgentBinding(ProviderRunBinding):
+    """Owned descriptive-only offline gain-objective composition (C2a, ADR-067 Proposed).
+
+    A separate additive tag: it never broadens ``OfflineAgentBinding``. ``objective_calculator`` is a required field
+    that names the selected read-only calculation algorithm; in C2a only explicit ``None`` (disabled) is valid, so no
+    selected-but-unimplemented state can be stored. Runtime settings contain no credential.
+    """
+
+    diagnosis_policy: None
+    runtime_settings: str
+    objective_calculator: VersionRef | None
+
+    def __post_init__(self) -> None:
+        require_instance(self.provider, ProviderRequestIdentity, "provider")
+        require_instance(self.prompt, VersionRef, "prompt")
+        require_instance(self.response_schema, VersionRef, "response schema")
+        if self.diagnosis_policy is not None:
+            raise ValueError("offline objective binding must not assert a fault-diagnosis policy")
+        _require_runtime_settings(self.runtime_settings)
+        if self.objective_calculator is not None:
+            raise ValueError("C2a supports only a disabled objective calculator (explicit None)")
+
+
 # The closed set a run may use, by exact type; a subclass or the generic hypothesis binding is not one of them.
-RUN_BINDINGS = (ProviderRunBinding, DawAgentBinding, DawHypothesisAgentBinding, OfflineAgentBinding)
+RUN_BINDINGS = (
+    ProviderRunBinding,
+    DawAgentBinding,
+    DawHypothesisAgentBinding,
+    OfflineAgentBinding,
+    OfflineObjectiveAgentBinding,
+)

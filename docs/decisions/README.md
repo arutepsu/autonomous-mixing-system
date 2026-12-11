@@ -93,3 +93,5 @@ One file per decision, named `NNNN-short-title.md`. Accepted ADRs are not edited
 - [ADR-065: Owned audited offline gain/EQ runtime](0065-owned-offline-eq-runtime.md) — Proposed; E2f.
 
 - [ADR-066: Read-only objective gain calculator](0066-read-only-objective-gain-calculator.md) - Proposed; C1 pure library, no runtime/provider activation.
+
+- [ADR-067: Owned audited offline gain-objective runtime](0067-owned-offline-objective-runtime.md) - Proposed; C2a, calculator selection null only, no C2b.

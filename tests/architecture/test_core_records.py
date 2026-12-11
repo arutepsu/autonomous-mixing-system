@@ -271,6 +271,7 @@ INVENTORY = {
         "HypothesisProviderRunBinding",
         "DawHypothesisAgentBinding",
         "OfflineAgentBinding",  # E2f (2026-12-07): explicit descriptive-only offline owner.
+        "OfflineObjectiveAgentBinding",  # C2a (2026-12-10): descriptive-only offline gain-objective owner.
         "RUN_BINDINGS",
     ),
     "decision_evidence": ("DecisionEvidenceVerified", "DecisionEvidenceRejected"),

@@ -38,7 +38,7 @@ from autonomous_mixing.core.records.masking_diagnosis import (
 )
 from autonomous_mixing.core.records.observation import Observation
 from autonomous_mixing.core.records.project import ProjectState
-from autonomous_mixing.core.records.provider_run import OfflineAgentBinding
+from autonomous_mixing.core.records.provider_run import OfflineAgentBinding, OfflineObjectiveAgentBinding
 from autonomous_mixing.core.records.results import PortFailure, Success
 from autonomous_mixing.core.records.run_trace import OperationKind
 from autonomous_mixing.core.records.termination import TerminationReason
@@ -270,7 +270,8 @@ def diagnose(
         require_instance(result, Success, "diagnosis result")
         validate_diagnosis_response(diagnosis_request, result.value)
         if progress.request.provider_binding is not None:
-            if type(progress.request.provider_binding) is OfflineAgentBinding:
+            # Exact descriptive-only owners (E2f offline EQ, C2a offline objective); never every null-policy binding.
+            if type(progress.request.provider_binding) in (OfflineAgentBinding, OfflineObjectiveAgentBinding):
                 if result.value.candidates or any(
                     row.method is not None or row.status is not DiagnosisCoverageStatus.UNAVAILABLE
                     for row in result.value.coverage
