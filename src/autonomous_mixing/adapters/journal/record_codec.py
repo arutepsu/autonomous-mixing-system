@@ -52,12 +52,26 @@ _NAMES = {value: key for key, value in _TYPES.items()}
 # own review. Bounded-EQ plan E2b adds the six trailing EQ fields, so every gain-only record keeps its stored bytes.
 OMITTABLE_DEFAULT_FIELDS: frozenset[tuple[str, str]] = frozenset(
     {
+        ("context.MusicalContext", "structured"),
+        ("decision.DecisionResponse", "assessment"),
+        ("feedback.DecisionFeedback", "assessment"),
+        ("observation.Observation", "processing_control"),
+        ("analysis.AnalysisRequest", "processing_controls"),
         ("project.ProjectState", "equalization"),
         ("admission.ActionAdmissionPolicy", "eq_permissions"),
         ("capabilities.RendererCapabilities", "bell_eq"),
         ("capabilities.ActionCapabilityView", "eq_actions"),
         ("mix.ProcessingSpec", "eq_rule"),
         ("rendering.RenderPlan", "target_eq"),
+        # ADR-074 (Proposed), D1 step 1: two trailing ducking fields.
+        ("project.ProjectState", "ducking"),
+        ("mix.ProcessingSpec", "ducking_rule"),
+        # ADR-074, D1 step 2: ducking permissions and capabilities.
+        ("admission.ActionAdmissionPolicy", "ducking_permissions"),
+        ("capabilities.RendererCapabilities", "ducking"),
+        ("capabilities.ActionCapabilityView", "ducking_actions"),
+        # ADR-074, D1 step 3: the target's ducking in the render plan.
+        ("rendering.RenderPlan", "target_ducking"),
     }
 )
 

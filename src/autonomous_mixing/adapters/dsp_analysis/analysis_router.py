@@ -70,6 +70,7 @@ class AnalysisRouter:
                 ),
                 definitions,
                 request.root_bindings,
+                processing_controls=request.processing_controls,
             )
             result = self._routes[ref].analyze(subrequest)
             if isinstance(result, PortFailure):

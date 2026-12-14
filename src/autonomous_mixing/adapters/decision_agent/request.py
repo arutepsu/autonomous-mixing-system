@@ -55,13 +55,27 @@ The payload must not exceed ``PacketLimits.max_payload_bytes`` (UTF-8): an overs
 import hashlib
 from dataclasses import dataclass
 
+from autonomous_mixing.adapters.decision_agent.contextual import public_context
 from autonomous_mixing.adapters.decision_agent.coverage import (
     MaskingCoverageContext,
     assessment,
     matched_jobs,
     partial_completion_report,
 )
-from autonomous_mixing.adapters.decision_agent.equalization import EqInterfaceContext
+from autonomous_mixing.adapters.decision_agent.dynamics import DYNAMICS_PACKET, DynamicsInterface
+from autonomous_mixing.adapters.decision_agent.equalization import (
+    CONTEXT_PACKET,
+    MIXED_PACKET,
+    PROBLEM_PACKET,
+    ContextualInterfaceContext,
+    EqInterfaceContext,
+    MixedInterfaceContext,
+    ProblemInterfaceContext,
+)
+from autonomous_mixing.adapters.decision_agent.objective_calculation import (
+    ObjectiveCalculationContext,
+    objective_calculation_section,
+)
 from autonomous_mixing.core.records.actions import SetTrackGain
 from autonomous_mixing.core.records.capabilities import AvailableTrackGain
 from autonomous_mixing.core.records.context import AssertionSource
@@ -78,6 +92,7 @@ from autonomous_mixing.core.records.decision_exchange import (
     sha256_text,
 )
 from autonomous_mixing.core.records.diagnosis import DiagnosisCoverage, ProblemCandidate
+from autonomous_mixing.core.records.ducking import SetTrackDucking
 from autonomous_mixing.core.records.equalization import SetTrackBellEq
 from autonomous_mixing.core.records.feedback import (
     AbstentionFeedback,
@@ -101,16 +116,54 @@ from autonomous_mixing.core.records.verification import (
     DeltaGuard,
     ExploratoryCriteria,
     ExploratoryFeedbackCriteria,
+    ProblemFeedbackCriteria,
 )
 
 PACKET_SCHEMA = VersionRef("autonomous_mixing.decision_packet", "6")
 _FEEDBACK_PACKET_SCHEMA = VersionRef("autonomous_mixing.decision_packet", "7")
 _PARTIAL_PACKET_SCHEMA = VersionRef("autonomous_mixing.decision_packet", "8")
 _EQ_PACKET_SCHEMA = VersionRef("autonomous_mixing.decision_packet", "9")
+_OBJECTIVE_CALCULATION_PACKET_SCHEMA = VersionRef("autonomous_mixing.decision_packet", "10")
 
 
-def _packet_schema(situation: Situation, coverage: MaskingCoverageContext | None, eq_context=None) -> VersionRef:
-    """@8 iff the coverage context selects the partial completion report (only with feedback criteria), else @7/@6."""
+def _packet_schema(
+    situation: Situation,
+    coverage: MaskingCoverageContext | None,
+    eq_context=None,
+    objective_context=None,
+    dynamics_context=None,
+) -> VersionRef:
+    """@8 iff the coverage context selects the partial completion report (only with feedback criteria), else @7/@6.
+
+    C2b (ADR-068): the owned objective context selects @10 exactly when its stored calculator selection is on, and
+    stays @6 when off; it never combines with the feedback, partial-report or EQ interfaces, even when off."""
+    if isinstance(eq_context, ProblemInterfaceContext):
+        if coverage is not None or objective_context is not None or dynamics_context is not None:
+            raise ValueError("problem verification cannot combine with legacy provider modes")
+        eq_context.validate(situation)
+        return PROBLEM_PACKET
+    if isinstance(eq_context, MixedInterfaceContext):
+        if coverage is not None or objective_context is not None or dynamics_context is not None:
+            raise ValueError("the mixed interface cannot combine with another provider mode")
+        eq_context.validate(situation)
+        return CONTEXT_PACKET if isinstance(eq_context, ContextualInterfaceContext) else MIXED_PACKET
+    if dynamics_context is not None:
+        require_instance(dynamics_context, DynamicsInterface, "dynamics context")
+        if coverage is not None or eq_context is not None or objective_context is not None:
+            raise ValueError("the dynamics interface cannot combine with other provider interfaces")
+        dynamics_context.validate(situation)
+        return DYNAMICS_PACKET
+    if situation.capabilities.ducking_actions or situation.state.ducking is not None:
+        raise ValueError("ducking capabilities and state require the dynamics interface")
+    if objective_context is not None:
+        require_instance(objective_context, ObjectiveCalculationContext, "objective calculation context")
+        if eq_context is not None:
+            raise ValueError("the objective calculation context cannot combine with the EQ interface")
+        if coverage is not None:
+            raise ValueError("the objective calculation context cannot combine with a diagnosis coverage context")
+        if isinstance(situation.criteria, (ExploratoryCriteria, ExploratoryFeedbackCriteria)):
+            raise ValueError("the objective calculation context cannot combine with exploratory or feedback criteria")
+        return _OBJECTIVE_CALCULATION_PACKET_SCHEMA if objective_context.enabled else PACKET_SCHEMA
     if eq_context is not None:
         require_instance(eq_context, EqInterfaceContext, "EQ context")
         eq_context.validate(situation, coverage)
@@ -355,6 +408,27 @@ def _observation(observation: Observation, alias_value: str, alias: _Aliases, re
     }
     if not isinstance(result, MeasuredScalar):
         alias.withhold(alias_value, "unavailable_reason", result.reason)
+    if observation.processing_control is not None:
+        control = observation.processing_control
+        document["processing_control"] = {
+            "track": alias(AliasKind.TRACK, control.control_input.source_track_ids[0]),
+            "tap": control.tap,
+            "fixed_input_sha256": control.control_input.content_hash,
+            "production_revision_digest": hashlib.sha256(control.control_input.revision.value.encode()).hexdigest(),
+            "observed_revision": alias(AliasKind.REVISION, control.observed_revision),
+            "gate_sha256": control.gate_sha256,
+            "envelope_sha256": control.envelope_sha256,
+            "profile": {
+                "centre_hz": control.profile.centre_frequency_hz,
+                "q": control.profile.q,
+                "window_s": control.profile.detector_window_s,
+                "attack_s": control.profile.attack_s,
+                "release_s": control.profile.release_s,
+                "threshold_dbfs": control.profile.threshold_dbfs,
+                "detector": control.profile.detector.value,
+            },
+            "subjects": "artifact subjects are current; the detector reads the separately bound fixed input",
+        }
     if revision is not None:
         document["state_revision"] = alias(AliasKind.REVISION, revision)
     return document
@@ -602,8 +676,13 @@ def _decision_options(situation: Situation, objectives=(), documents=(), eq_enab
     }
 
 
-def _action_outcome(feedback: ActionFeedback, alias: _Aliases, eq_enabled=False) -> dict:
-    if not eq_enabled and not isinstance(feedback.action.operation, SetTrackGain):
+def _action_outcome(feedback: ActionFeedback, alias: _Aliases, eq_enabled=False, dynamics_enabled=False) -> dict:
+    operation = feedback.action.operation
+    if not (
+        isinstance(operation, SetTrackGain)
+        or (eq_enabled and isinstance(operation, SetTrackBellEq))
+        or (dynamics_enabled and isinstance(operation, SetTrackDucking))
+    ):
         raise ValueError("EQ history requires the future EQ provider interface (E2d)")
     by_id: dict = {}
     observations = []
@@ -616,6 +695,13 @@ def _action_outcome(feedback: ActionFeedback, alias: _Aliases, eq_enabled=False)
         "type": "action",
         "action": (
             {
+                "operation": "set_track_ducking",
+                "track": alias(AliasKind.TRACK, operation.target_track_id),
+                "control_track": alias(AliasKind.TRACK, operation.control_track_id),
+                "depth_db": operation.depth_db,
+            }
+            if isinstance(operation, SetTrackDucking)
+            else {
                 "operation": "set_track_bell_eq",
                 "track": alias(AliasKind.TRACK, feedback.action.operation.track_id),
                 "centre_frequency_hz": feedback.action.operation.centre_frequency_hz,
@@ -653,11 +739,11 @@ def _action_outcome(feedback: ActionFeedback, alias: _Aliases, eq_enabled=False)
     }
 
 
-def _outcome(entry: DecisionFeedback, alias: _Aliases, eq_enabled=False) -> dict:
+def _outcome(entry: DecisionFeedback, alias: _Aliases, eq_enabled=False, dynamics_enabled=False) -> dict:
     outcome = entry.outcome
     match outcome:
         case ActionFeedback():
-            return _action_outcome(outcome, alias, eq_enabled)
+            return _action_outcome(outcome, alias, eq_enabled, dynamics_enabled)
         case NoChangeFeedback():
             return {"type": "no_change", "explanation": outcome.explanation}
         case AbstentionFeedback():
@@ -678,8 +764,8 @@ def _revision(value: Revision | None, alias: _Aliases) -> str | None:
     return None if value is None else alias(AliasKind.REVISION, value)
 
 
-def _history(situation: Situation, alias: _Aliases, eq_enabled=False) -> list:
-    return [
+def _history(situation: Situation, alias: _Aliases, eq_enabled=False, dynamics_enabled=False) -> list:
+    rows = [
         {
             "call": alias(AliasKind.DECISION_CALL, entry.call_id),
             "sequence": entry.sequence,
@@ -694,10 +780,35 @@ def _history(situation: Situation, alias: _Aliases, eq_enabled=False) -> list:
                 "daw_writes": entry.usage.daw_writes,
                 "elapsed_seconds": entry.usage.elapsed_seconds,
             },  # fmt: skip
-            "outcome": _outcome(entry, alias, eq_enabled),
+            "outcome": _outcome(entry, alias, eq_enabled, dynamics_enabled),
         }
         for entry in situation.history.entries
     ]
+
+    for row, entry in zip(rows, situation.history.entries, strict=True):
+        if entry.assessment is not None:
+            report = entry.assessment
+            row["controller_assessment"] = {
+                "historical": True,
+                "state_revision": _revision(entry.before_revision, alias),
+                "action_basis": report.action_basis.value,
+                "addressed_assessments": list(report.addressed_assessment_ids),
+                "explanation": report.explanation,
+                "entries": [
+                    {
+                        "id": a.assessment_id,
+                        "family": a.family.value,
+                        "scope": _scope(a.scope, alias),
+                        "status": a.status.value,
+                        "interpretation": a.interpretation,
+                        "uncertainty": a.uncertainty,
+                        "evidence_count": len(a.evidence_ids),
+                        "context_fact_count": len(a.context_fact_ids),
+                    }
+                    for a in report.entries
+                ],
+            }
+    return rows
 
 
 def project_decision_input(
@@ -706,6 +817,8 @@ def project_decision_input(
     coverage: MaskingCoverageContext | None = None,
     *,
     eq_context: EqInterfaceContext | None = None,
+    objective_context: ObjectiveCalculationContext | None = None,
+    dynamics_context: DynamicsInterface | None = None,
 ) -> tuple[str, DecisionPacketBinding]:
     """The unbounded canonical outbound payload of ``situation`` and its local binding (no size check).
 
@@ -714,8 +827,13 @@ def project_decision_input(
     integrity-checked objective evidence, one record per producer approval; it is part of the projected contents.
     ``coverage`` (ADR-048) is the run's frozen diagnosis policy with the model's band mapping; ``ValueError`` when the
     situation's masking coverage needs it and it is missing, or when the two do not match exactly.
+    ``objective_context`` (C2b, ADR-068) is the owned objective run's frozen context: it binds the call's fixed
+    configuration in both modes and, when its stored selection is on, adds a freshly calculated
+    ``objective_calculation`` section (never read back from a stored packet).
     """
     require_instance(situation, Situation, "situation")
+    if objective_context is not None:  # refuse interface combinations before any other projection work
+        _packet_schema(situation, coverage, eq_context, objective_context)
     if eq_context is None and (situation.capabilities.eq_actions or situation.state.equalization is not None):
         raise ValueError("EQ capabilities and state require the future EQ provider interface (E2d)")
     jobs = matched_jobs(situation.diagnosis, coverage)
@@ -726,7 +844,8 @@ def project_decision_input(
     alias = _Aliases(bindings)
     capabilities = situation.capabilities
     objective_documents = _approved_objectives(situation, objectives, alias)
-    schema = _packet_schema(situation, coverage, eq_context)
+    schema = _packet_schema(situation, coverage, eq_context, objective_context, dynamics_context)
+    calculation = None if objective_context is None else objective_context.calculate(situation, objectives)
     partial = partial_completion_report(
         situation.observations, coverage, track_alias=lambda t: alias(AliasKind.TRACK, t),
         observation_alias=lambda o: alias(AliasKind.CURRENT_OBSERVATION, o.observation_id),
@@ -772,9 +891,14 @@ def project_decision_input(
             "protected_tracks": sorted(alias(AliasKind.TRACK, t) for t in situation.context.protected_track_ids),
         },
         "budget": _budget(situation),
-        "history": _history(situation, alias, eq_context is not None),
+        "history": _history(
+            situation,
+            alias,
+            eq_context is not None,
+            dynamics_context is not None or isinstance(eq_context, (MixedInterfaceContext, ProblemInterfaceContext)),
+        ),
     }
-    if isinstance(situation.criteria, ExploratoryFeedbackCriteria):
+    if isinstance(situation.criteria, (ExploratoryFeedbackCriteria, ProblemFeedbackCriteria)):
         document["exploratory_feedback"] = {
             "mode": "bounded_feedback",
             "retention": "technical_only",
@@ -821,12 +945,178 @@ def project_decision_input(
             document["decision_options"][name]["available_operations"] = operations
     if partial is not None:
         document["partial_completion_report"] = partial
+    if calculation is not None:
+        document["objective_calculation"] = objective_calculation_section(
+            calculation, objectives[0].approval, alias=alias, scope_document=lambda scope: _scope(scope, alias)
+        )
+    if isinstance(eq_context, MixedInterfaceContext):
+        if objectives:
+            raise ValueError("mixed musical exploration accepts no objective evidence")
+        _project_mixed(document, situation, alias, eq_context)
+    if dynamics_context is not None:
+        if objectives:
+            raise ValueError("the dynamics interface accepts no objective evidence")
+        _project_dynamics(document, situation, alias, dynamics_context)
+    if isinstance(eq_context, ProblemInterfaceContext):
+        if objectives:
+            raise ValueError("problem verification targets are not legacy objective approvals")
+        if eq_context.processing.ducking_rule is not None:
+            _project_mixed(document, situation, alias, eq_context)
+        document["musical_context"] = public_context(situation.context, lambda t: alias(AliasKind.TRACK, t))
+        document["controller_assessment_contract"] = "Controller-owned hypotheses; no calibrated diagnosis is supplied."
+        operations = [name for name, actions in document["actions"].items() if actions]
+        available = bool(operations) and all(
+            any(
+                o.metric == t.selector.metric and o.scope == t.selector.scope and isinstance(o.result, MeasuredScalar)
+                for o in situation.observations
+            )
+            for t in situation.criteria.targets
+        )
+        option = dict(document["decision_options"]["propose_exploratory_action"])
+        option.update(
+            available=available,
+            available_operations=operations,
+            unavailable_because=[] if available else ["target_evidence_or_control_unavailable"],
+        )
+        document["decision_options"]["propose_verification_action"] = option
+        for name in ("propose_action", "propose_exploratory_action", "propose_objective_action"):
+            document["decision_options"][name].update(
+                available=False, unavailable_because=["problem_verification_mode"]
+            )
+        document["decision_options"]["proposal_bases"] = ["declared_public_verification_targets"]
+        document["problem_verification"] = {
+            "mode": "target_bound_problem_feedback_v2",
+            "target_bindings": [
+                {
+                    "target": alias(AliasKind.CONDITION, b.target_id),
+                    "improvements": [alias(AliasKind.CONDITION, cid) for cid in b.improvement_ids],
+                    "protections": [alias(AliasKind.CONDITION, cid) for cid in b.protection_ids],
+                }
+                for b in situation.criteria.target_bindings
+            ],
+            "retention": "declared_target_improvement_and_guards",
+            "meaning": "Execution, technical retention, target attainment, minimum improvement and declared preservation checks are separate. Targets are public task criteria, not evidence of calibrated detection or perceptual success.",
+            "target_met": "Each selected target must progress sufficiently or become newly satisfied. An already satisfied target alone does not justify an ineffective intervention. All guards and required evidence remain mandatory.",
+            "unknown": "Unavailable required evidence is inconclusive, never an improvement or success.",
+            "rejection": "Restore the last accepted state and stop; no automatic retry.",
+        }
+        document.pop("exploratory_feedback", None)
+        document["semantics"] = {
+            **document["semantics"],
+            "decision_options": "Only propose_verification_action/no_change/abstain are available. Cite explicit verification_targets and current evidence. Admission and fresh verification decide retention.",
+            "exploratory": "A controller hypothesis may motivate a bounded task trial; guard-only exploratory proposals are not offered in this mode.",
+        }
     payload = canonical_json(document)
     state, context = situation.state, situation.context
     binding = DecisionPacketBinding(call_key_of(situation), state.project_id, state.revision, context.context_id,
                                     context.version, situation.controller, bindings, alias_fingerprint(bindings),
                                     alias.withheld())  # fmt: skip
     return payload, binding
+
+
+def _project_mixed(document, situation, alias, context):
+    """Keep public musical assertions; withhold technical source labels and filenames."""
+    (pair,) = context.policy.ducking_permissions
+    profile = pair.profile
+    document["actions"]["set_track_ducking"] = [
+        {
+            "track": alias(AliasKind.TRACK, a.target_track_id),
+            "control_track": alias(AliasKind.TRACK, a.control_track_id),
+            "depth_db": [a.bounds.minimum_db, a.bounds.maximum_db],
+        }
+        for a in situation.capabilities.ducking_actions
+    ]
+    document["ducking"] = {
+        "target": alias(AliasKind.TRACK, pair.target_track_id),
+        "control": alias(AliasKind.TRACK, pair.control_track_id),
+        "band_hz": profile.centre_frequency_hz,
+        "q": profile.q,
+        "window_s": profile.detector_window_s,
+        "attack_s": profile.attack_s,
+        "release_s": profile.release_s,
+        "threshold_dbfs": profile.threshold_dbfs,
+        "current_depth_db": 0.0
+        if situation.state.ducking is None
+        else situation.state.ducking.tracks[0].setting.depth_db,
+    }
+    if isinstance(context, ContextualInterfaceContext):
+        document["musical_context"] = public_context(situation.context, lambda t: alias(AliasKind.TRACK, t))
+        document["controller_assessment_contract"] = (
+            "Multiple scoped hypotheses or explicit non-assessments; empty is not an all-clear. Action references remain controller claims, never calibrated diagnoses."
+        )
+    for track in document["tracks"]:
+        if track["role"] is not None:
+            track["role"] = {"value": track["role"]["value"]}
+    document["producer_preferences"] = [
+        {"text": p["text"], "tracks": p["tracks"]} for p in document["producer_preferences"]
+    ]
+    operations = [
+        name for name in ("set_track_gain", "set_track_bell_eq", "set_track_ducking") if document["actions"][name]
+    ]
+    reasons = [] if operations else ["no_advertised_control"]
+    if not any(isinstance(o.result, MeasuredScalar) for o in situation.observations):
+        reasons.append("no_available_observation")
+    option = document["decision_options"]["propose_exploratory_action"]
+    option.update(available=not reasons, unavailable_because=reasons, available_operations=operations)
+    document["semantics"] = {
+        **document["semantics"],
+        "exploratory": "One reversible gain, single-slot bell or fixed-profile ducking trial, or no_change/abstain. Availability is not a recommendation.",
+        "decision_options": "Only exploratory proposals are offered in this descriptive mixed interface. Controls and execution limits are separate; an exhausted execution budget prevents execution, not a review decision.",
+        "set_track_bell_eq": "Absolute single bell slot: replaces the current slot, zero gain clears. One action per decision; other processing remains unchanged.",
+        "set_track_ducking": "Absolute nonnegative depth on the advertised target/control pair; zero clears the slot. Profile fixed. Not a broadband fader cut; other processing remains unchanged.",
+        "processing_order": "Fixed input, then retained bell EQ, then fixed-control band ducking, then absolute gain and linear sum. The control always reads its fixed input.",
+        "musical_context": "Roles and producer preferences are public artistic intent, not gain directions, hard protection or verified diagnoses. Genre/tempo imply no numerical optimum. Ask for missing intent or abstain when needed.",
+        "current_pair_observations": "pair.current_* metrics describe the current audio pair. After a control-track edit their gate may differ from the fixed control used to render ducking; they are descriptive, not the applied envelope.",
+        "exported_processing": "Application gain, bell and ducking slots describe this runtime's additional processing. Zero does not mean an exported stem has no baked-in processing; unknown native effects stay unknown.",
+    }
+    document["exploratory_feedback"]["unchanged_ducking"] = (
+        "An admitted repeat of the current depth, or zero on an empty slot, ends without rendering. Zero clears an existing slot."
+    )
+
+
+def _project_dynamics(document, situation, alias, context):
+    (pair,) = context.policy.ducking_permissions
+    target = alias(AliasKind.TRACK, pair.target_track_id)
+    control = alias(AliasKind.TRACK, pair.control_track_id)
+    profile = pair.profile
+    document["tracks"] = [
+        {"alias": t["alias"], "protected": t["protected"],
+         "role": "Bass target" if t["alias"] == target else "Kick control" if t["alias"] == control else None}
+        for t in document["tracks"]
+    ]  # fmt: skip
+    document["producer_preferences"] = []
+    document["actions"].pop("set_track_gain")
+    document["actions"]["set_track_ducking"] = [
+        {"track": target, "control_track": control, "depth_db": [a.bounds.minimum_db, a.bounds.maximum_db]}
+        for a in situation.capabilities.ducking_actions
+    ]
+    document["ducking"] = {
+        "band_hz": profile.centre_frequency_hz,
+        "q": profile.q,
+        "window_s": profile.detector_window_s,
+        "attack_s": profile.attack_s,
+        "release_s": profile.release_s,
+        "threshold_dbfs": profile.threshold_dbfs,
+        "current_depth_db": 0.0
+        if situation.state.ducking is None
+        else situation.state.ducking.tracks[0].setting.depth_db,
+    }
+    option = document["decision_options"]["propose_exploratory_action"]
+    # D1 availability is independent of the legacy gain-only reasons.
+    reasons = []
+    if not situation.capabilities.ducking_actions:
+        reasons.append("no_advertised_ducking_control")
+    if not any(isinstance(o.result, MeasuredScalar) for o in situation.observations):
+        reasons.append("no_available_observation")
+    option["available"] = not reasons
+    option["unavailable_because"] = reasons
+    option["available_operations"] = ["set_track_ducking"] if option["available"] else []
+    document["semantics"] = {
+        "set_track_ducking": "Choose one absolute cut depth on the advertised pair; zero clears it. Fixed Kick input drives the Bass band. The profile is read-only.",
+        "observations": "Measurements describe the signal. They do not prove a defect or musical improvement.",
+        "decision_options": "Propose a bounded depth only when evidence supports a trial, or return no_change or abstain.",
+    }
+    document.pop("exploratory_feedback")
 
 
 def build_decision_packet(
@@ -836,12 +1126,21 @@ def build_decision_packet(
     objectives=(),
     coverage: MaskingCoverageContext | None = None,
     eq_context: EqInterfaceContext | None = None,
+    objective_context: ObjectiveCalculationContext | None = None,
+    dynamics_context: DynamicsInterface | None = None,
 ) -> DecisionPacket:
     """Project ``situation`` (with its objective evidence and coverage context) onto the versioned outbound packet; ``DecisionPacketTooLarge``
     beyond ``limits``."""
     require_instance(situation, Situation, "situation")
     require_instance(limits, PacketLimits, "limits")
-    payload, binding = project_decision_input(situation, objectives, coverage, eq_context=eq_context)
+    payload, binding = project_decision_input(
+        situation,
+        objectives,
+        coverage,
+        eq_context=eq_context,
+        objective_context=objective_context,
+        dynamics_context=dynamics_context,
+    )
     size = len(payload.encode("utf-8"))
     if size > limits.max_payload_bytes:
         raise DecisionPacketTooLarge(
@@ -849,5 +1148,9 @@ def build_decision_packet(
             "truncated or summarized"
         )
     return DecisionPacket(
-        _packet_schema(situation, coverage, eq_context), ALIAS_STRATEGY, payload, sha256_text(payload), binding
+        _packet_schema(situation, coverage, eq_context, objective_context, dynamics_context),
+        ALIAS_STRATEGY,
+        payload,
+        sha256_text(payload),
+        binding,
     )

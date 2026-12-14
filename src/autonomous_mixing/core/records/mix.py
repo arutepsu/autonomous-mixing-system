@@ -63,6 +63,15 @@ class EqRule(Enum):
     RBJ_PEAKING_SOS_ZERO_STATE_TRUNCATED_BEFORE_GAIN = "rbj_peaking_sos_zero_state_truncated_before_gain"
 
 
+class DuckingRule(Enum):
+    """How a target track's single ducking slot is rendered (ADR-074, Proposed; D1 step 1 declares it only)."""
+
+    # Detector trailing-rms-gate-one-pole@1 on the control track's fixed input drives a weight w in [0, 1] that mixes
+    # the target with a fixed Cookbook bell cut of itself: out = x + w * (cut(x) - x). Applied after the target's
+    # static bell and before its absolute gain; exact endpoints at w = 0 and w = 1 (dynamic-EQ plan §10).
+    CONTROL_GATE_BELL_MIX_AFTER_EQ_BEFORE_GAIN = "control_gate_bell_mix_after_eq_before_gain"
+
+
 @dataclass(frozen=True)
 class ProcessingSpec:
     """Complete, explicitly versioned processing configuration.
@@ -79,6 +88,8 @@ class ProcessingSpec:
     output_container: OutputContainer
     sample_encoding: SampleEncoding
     eq_rule: EqRule | None = None
+    # ADR-074 (Proposed): trailing optional, allowlisted in the record codec; None declares no ducking rendering rule.
+    ducking_rule: DuckingRule | None = None
 
     def __post_init__(self) -> None:
         require_instance(self.reference, VersionRef, "ProcessingSpec.reference")
@@ -90,3 +101,5 @@ class ProcessingSpec:
         require_instance(self.sample_encoding, SampleEncoding, "ProcessingSpec.sample_encoding")
         if self.eq_rule is not None:
             require_instance(self.eq_rule, EqRule, "ProcessingSpec.eq_rule")
+        if self.ducking_rule is not None:
+            require_instance(self.ducking_rule, DuckingRule, "ProcessingSpec.ducking_rule")

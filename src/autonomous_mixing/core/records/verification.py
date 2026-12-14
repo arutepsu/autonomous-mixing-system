@@ -167,6 +167,80 @@ class ExploratoryFeedbackCriteria(ExploratoryCriteria):
     """
 
 
+@dataclass(frozen=True)
+class ProblemFeedbackCriteria(AcceptanceCriteria):
+    """Explicit public task verification, not a calibrated detector or a guard-only experiment.
+
+    The stored criteria ID/version and exact measurement bindings freeze the task. Numeric values must
+    be justified outside the runtime; no reference-derived target is inferred or endorsed here.
+    """
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        require_tuple_of(self.guards, object, "ProblemFeedbackCriteria.guards", nonempty=True, distinct=False)
+
+
+@dataclass(frozen=True)
+class TargetProgressBinding:
+    """Frozen condition references, not controller-selected success criteria."""
+
+    target_id: ConditionId
+    improvement_ids: tuple[ConditionId, ...]
+    protection_ids: tuple[ConditionId, ...]
+
+    def __post_init__(self) -> None:
+        require_instance(self.target_id, ConditionId, "target binding")
+        require_tuple_of(self.improvement_ids, ConditionId, "progress conditions", nonempty=True, distinct=True)
+        require_tuple_of(self.protection_ids, ConditionId, "protection conditions", nonempty=False, distinct=True)
+
+
+@dataclass(frozen=True)
+class BoundProblemFeedbackCriteria(ProblemFeedbackCriteria):
+    """ADR-076 v2; old ProblemFeedbackCriteria retains its global stored semantics."""
+
+    target_bindings: tuple[TargetProgressBinding, ...]
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        require_tuple_of(self.target_bindings, TargetProgressBinding, "target bindings", nonempty=True, distinct=True)
+        targets = {t.condition_id: t for t in self.targets}
+        progress = {i.condition_id: i for i in self.improvements}
+        guards = {g.condition_id: g for g in self.guards}
+        ids = [b.target_id for b in self.target_bindings]
+        if len(set(ids)) != len(ids) or set(ids) != set(targets):
+            raise ValueError("exactly one progress binding is required for every target")
+        used = []
+        for binding in self.target_bindings:
+            target = targets[binding.target_id]
+            lower = target.operator in (ComparisonOperator.LT, ComparisonOperator.LE)
+            direction = ImprovementDirection.LOWER if lower else ImprovementDirection.HIGHER
+            for cid in binding.improvement_ids:
+                item = progress.get(cid)
+                if (
+                    item is None
+                    or item.selector != target.selector
+                    or item.minimum_delta.unit != target.threshold.unit
+                    or item.direction is not direction
+                ):
+                    raise ValueError("progress must match its target's exact selector, unit and direction")
+                used.append(cid)
+            if len(targets) > 1 and not binding.protection_ids:
+                raise ValueError("multi-target tasks require explicit protection for every target")
+            for cid in binding.protection_ids:
+                guard = guards.get(cid)
+                unit = (
+                    None
+                    if guard is None
+                    else (
+                        guard.threshold.unit if isinstance(guard, AbsoluteGuard) else guard.maximum_absolute_delta.unit
+                    )
+                )
+                if guard is None or guard.selector != target.selector or unit != target.threshold.unit:
+                    raise ValueError("protection must reference a guard on the exact target selector and unit")
+        if len(set(used)) != len(used) or set(used) != set(progress):
+            raise ValueError("progress conditions must belong unambiguously to exactly one target")
+
+
 class AssessmentMode(Enum):
     INITIAL = "initial"
     ATTEMPT = "attempt"

@@ -21,6 +21,7 @@ from autonomous_mixing.core.records.capabilities import (
     RendererCapabilities,
 )
 from autonomous_mixing.core.records.context import AssertionSource, MusicalContext, TrackRole
+from autonomous_mixing.core.records.ducking import AvailableTrackDucking, DuckingDepthBounds
 from autonomous_mixing.core.records.equalization import AvailableTrackEq, BellEqBounds
 from autonomous_mixing.core.records.identifiers import (
     ArtifactId,
@@ -77,7 +78,7 @@ def _view(gain_actions=(), *, scope=None, **overrides) -> ActionCapabilityView:
         (
             RendererCapabilities,
             [("reference", VersionRef), ("gain_bounds", GainBounds | None)],
-            [("bell_eq", BellEqBounds | None, None)],
+            [("bell_eq", BellEqBounds | None, None), ("ducking", DuckingDepthBounds | None, None)],
         ),
         (AvailableTrackGain, [("track_id", TrackId), ("bounds", GainBounds)], []),
         (
@@ -92,7 +93,10 @@ def _view(gain_actions=(), *, scope=None, **overrides) -> ActionCapabilityView:
                 ("scope", AnalysisScope),
                 ("gain_actions", tuple[AvailableTrackGain, ...]),
             ],
-            [("eq_actions", tuple[AvailableTrackEq, ...], ())],
+            [
+                ("eq_actions", tuple[AvailableTrackEq, ...], ()),
+                ("ducking_actions", tuple[AvailableTrackDucking, ...], ()),  # D1 step 2, ADR-074
+            ],
         ),
     ],
 )

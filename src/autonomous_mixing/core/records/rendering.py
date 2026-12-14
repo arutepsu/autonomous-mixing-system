@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from autonomous_mixing.core.records.actions import ExecutionIssue, ExecutionStatus
 from autonomous_mixing.core.records.artifacts import ArtifactKind, AudioArtifact
+from autonomous_mixing.core.records.ducking import DuckingProfile, DuckingSetting
 from autonomous_mixing.core.records.equalization import BellEqSetting
 from autonomous_mixing.core.records.identifiers import ArtifactId, ExecutionId, ProjectId, Revision, TrackId, VersionRef
 from autonomous_mixing.core.records.invariants import require_finite, require_instance, require_text, require_tuple_of
@@ -50,6 +51,27 @@ class CandidateIdentity:
 
 
 @dataclass(frozen=True)
+class RenderDucking:
+    """The target's ducking for one render (ADR-074, Proposed): the bound profile, the control track's fixed input
+    baseline (never a rendered or current stem) and a positive maximum cut. Applied after the bell, before gain."""
+
+    profile: DuckingProfile
+    control_input: AudioArtifact
+    depth_db: float
+
+    def __post_init__(self) -> None:
+        require_instance(self.profile, DuckingProfile, "RenderDucking.profile")
+        require_instance(self.control_input, AudioArtifact, "RenderDucking.control_input")
+        if self.control_input.kind is not ArtifactKind.STEM or len(self.control_input.source_track_ids) != 1:
+            raise ValueError("RenderDucking.control_input must be a STEM of exactly one track")
+        DuckingSetting(self.control_input.source_track_ids[0], self.depth_db)  # positive finite depth
+
+    @property
+    def setting(self) -> DuckingSetting:
+        return DuckingSetting(self.control_input.source_track_ids[0], self.depth_db)
+
+
+@dataclass(frozen=True)
 class RenderPlan:
     """Bounded, resolved input for a future audio processor (data only; no controller context).
 
@@ -77,6 +99,8 @@ class RenderPlan:
     # Bounded-EQ plan E2b (ADR-061 allowlist): the target's full bell setting for the render, None for no EQ. The offline
     # processor applies this before gain (E2c); an omitted default keeps every gain-only plan's stored form unchanged.
     target_eq: BellEqSetting | None = None
+    # ADR-074 (Proposed), D1 step 3: the target's ducking, None for none; allowlisted, so other plans keep their bytes.
+    target_ducking: RenderDucking | None = None
 
     def __post_init__(self) -> None:
         require_instance(self.execution_id, ExecutionId, "RenderPlan.execution_id")
@@ -95,6 +119,8 @@ class RenderPlan:
         require_instance(self.workspace, ExecutionWorkspace, "RenderPlan.workspace")
         if self.target_eq is not None:
             require_instance(self.target_eq, BellEqSetting, "RenderPlan.target_eq")
+        if self.target_ducking is not None:
+            self._validate_ducking(self.target_ducking)
 
         if self.workspace.execution_id != self.execution_id:
             raise ValueError("RenderPlan workspace belongs to another execution")
@@ -116,6 +142,21 @@ class RenderPlan:
         used = {stem.artifact_id for stem in self.current_stems} | {fixed.artifact_id, self.current_mix_artifact_id}
         if {self.candidate.target_artifact_id, self.candidate.mix_artifact_id} & used:
             raise ValueError("RenderPlan candidate artifact IDs must not reuse input artifact IDs")
+
+    def _validate_ducking(self, ducking: "RenderDucking") -> None:
+        require_instance(ducking, RenderDucking, "RenderPlan.target_ducking")
+        if self.processing_spec.ducking_rule is None:
+            raise ValueError("RenderPlan ducking requires the processing specification's ducking rule")
+        control, fixed = ducking.control_input, self.fixed_target_input
+        if control.source_track_ids == (self.target_track_id,):
+            raise ValueError("RenderPlan ducking cannot be controlled by the target track itself")
+        if control.project_id != self.project_id:
+            raise ValueError("RenderPlan ducking control belongs to another project")
+        geometry = ("sample_rate_hz", "channel_count", "frame_count", "timeline_start_seconds")
+        if any(getattr(control, name) != getattr(fixed, name) for name in geometry):
+            raise ValueError("RenderPlan ducking control must match the fixed target input's geometry")
+        if control.artifact_id in {self.candidate.target_artifact_id, self.candidate.mix_artifact_id}:
+            raise ValueError("RenderPlan candidate artifact IDs must not reuse the ducking control's ID")
 
 
 @dataclass(frozen=True)

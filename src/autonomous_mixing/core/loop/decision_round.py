@@ -55,6 +55,7 @@ from autonomous_mixing.core.records.decision_gate import (
     ReadyForAdmission,
     RequestContext,
 )
+from autonomous_mixing.core.records.ducking import SetTrackDucking
 from autonomous_mixing.core.records.equalization import SetTrackBellEq
 from autonomous_mixing.core.records.feedback import (
     AbstentionFeedback,
@@ -73,7 +74,7 @@ from autonomous_mixing.core.records.rendering import CandidateIdentity, Executio
 from autonomous_mixing.core.records.results import PortFailure, PortFailureCode, Success
 from autonomous_mixing.core.records.run_trace import OperationKind
 from autonomous_mixing.core.records.termination import TerminationReason
-from autonomous_mixing.core.records.verification import ExploratoryFeedbackCriteria
+from autonomous_mixing.core.records.verification import ExploratoryFeedbackCriteria, ProblemFeedbackCriteria
 
 _ABSTENTION_REASONS = {
     "insufficient_evidence": TerminationReason.INSUFFICIENT_EVIDENCE,
@@ -333,11 +334,19 @@ def _blocked_reason(situation: Situation, route: EvidenceBlocked) -> tuple[str, 
 
 
 def _unchanged_action(situation: Situation, decision: Decision) -> bool:
-    if not isinstance(situation.criteria, ExploratoryFeedbackCriteria) or not isinstance(
+    if not isinstance(situation.criteria, (ExploratoryFeedbackCriteria, ProblemFeedbackCriteria)) or not isinstance(
         decision.outcome, ACTION_PROPOSALS
     ):
         return False
     operation = decision.outcome.action.operation
+    if isinstance(operation, SetTrackDucking):
+        state = situation.state.ducking
+        current = (
+            next((t.setting for t in state.tracks if t.target_track_id == operation.target_track_id), None)
+            if state is not None
+            else None
+        )
+        return current == operation.setting
     if isinstance(operation, SetTrackBellEq):
         if situation.state.daw is not None:
             return False
@@ -622,19 +631,39 @@ def act(
         return (progress, stop)
     operation = action.operation
     is_eq = isinstance(operation, SetTrackBellEq)
-    available = {
-        item.track_id: item.bounds for item in (capabilities.eq_actions if is_eq else capabilities.gain_actions)
-    }
-    bounds = available.get(operation.track_id)
+    is_ducking = isinstance(operation, SetTrackDucking)
+    if is_ducking:
+        bounds = next(
+            (
+                item.bounds
+                for item in capabilities.ducking_actions
+                if (item.target_track_id, item.control_track_id)
+                == (operation.target_track_id, operation.control_track_id)
+            ),
+            None,
+        )
+    else:
+        available = capabilities.eq_actions if is_eq else capabilities.gain_actions
+        bounds = next((item.bounds for item in available if item.track_id == operation.track_id), None)
     if bounds is not None and _unchanged_action(situation, decision):
+        if is_ducking:
+            code, label = "ducking_unchanged", "ducking"
+            reason = TerminationReason.EXPLORATORY_DUCKING_UNCHANGED
+        elif is_eq:
+            code, label = "eq_unchanged", "EQ"
+            reason = TerminationReason.EXPLORATORY_EQ_UNCHANGED
+        else:
+            code, label = "gain_unchanged", "gain"
+            reason = TerminationReason.EXPLORATORY_GAIN_UNCHANGED
+        if isinstance(situation.criteria, ProblemFeedbackCriteria):
+            reason = TerminationReason.NO_CHANGE_PROPOSED
         feedback = _rejection(
             action,
             attempt_id,
             FeedbackStage.ADMISSION,
-            "eq_unchanged" if is_eq else "gain_unchanged",
-            "the proposed absolute EQ equals the current slot; nothing was executed"
-            if is_eq
-            else "the proposed absolute gain equals the current gain; nothing was executed",
+            code,
+            f"the proposed absolute {label} equals the current "
+            f"{'slot' if is_eq or is_ducking else 'gain'}; nothing was executed",
             not_executed=True,
         )
         progress, stop = add_feedback(
@@ -651,28 +680,38 @@ def act(
             progress,
             stop
             or (
-                TerminationReason.EXPLORATORY_EQ_UNCHANGED if is_eq else TerminationReason.EXPLORATORY_GAIN_UNCHANGED,
-                "unchanged EQ proposal; no render or write"
-                if is_eq
+                reason,
+                f"unchanged {label} proposal; no render or write"
+                if is_eq or is_ducking
                 else "unchanged gain proposal retained as a proposal; no render or write",
             ),
         )
     within = bounds is not None and (
-        bounds.contains(operation) if is_eq else bounds.minimum_db <= operation.value_db <= bounds.maximum_db
+        bounds.contains(operation)
+        if is_eq or is_ducking
+        else bounds.minimum_db <= operation.value_db <= bounds.maximum_db
     )
     if not within:
         code = (
-            (AdmissionRejectionCode.NO_EQ_PERMISSION if is_eq else AdmissionRejectionCode.NO_GAIN_PERMISSION)
-            if bounds is None
-            else AdmissionRejectionCode.OUT_OF_BOUNDS
+            (AdmissionRejectionCode.NO_DUCKING_PERMISSION if bounds is None else AdmissionRejectionCode.OUT_OF_BOUNDS)
+            if is_ducking
+            else (
+                (AdmissionRejectionCode.NO_EQ_PERMISSION if is_eq else AdmissionRejectionCode.NO_GAIN_PERMISSION)
+                if bounds is None
+                else AdmissionRejectionCode.OUT_OF_BOUNDS
+            )
         )
         explanation = (
-            "bell parameters are not an advertised available EQ action"
-            if is_eq
+            "depth or pair is not an advertised available ducking action"
+            if is_ducking
             else (
-                f"track {operation.track_id} is not an advertised available gain action"
-                if bounds is None
-                else f"gain {operation.value_db} dB lies outside the advertised range [{bounds.minimum_db}, {bounds.maximum_db}] dB"
+                "bell parameters are not an advertised available EQ action"
+                if is_eq
+                else (
+                    f"track {operation.track_id} is not an advertised available gain action"
+                    if bounds is None
+                    else f"gain {operation.value_db} dB lies outside the advertised range [{bounds.minimum_db}, {bounds.maximum_db}] dB"
+                )
             )
         )
         progress, reject_result_2 = reject(

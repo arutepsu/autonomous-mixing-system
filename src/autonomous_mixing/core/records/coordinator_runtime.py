@@ -56,6 +56,7 @@ from autonomous_mixing.core.records.rendering import (
     RenderPlan,
 )
 from autonomous_mixing.core.records.run import RunConfiguration
+from autonomous_mixing.core.records.verification import ProblemFeedbackCriteria
 from autonomous_mixing.core.records.verification_assessment import (
     ConditionMeasurement,
     validate_condition_measurements,
@@ -132,6 +133,7 @@ class DiagnosisRequest:
                 self.state.audio.artifacts,
                 self.state.audio,
                 self.state.snapshot,
+                processing_inputs=tuple(g.input_artifact for g in self.state.processing.track_gains),
             )
 
 
@@ -324,6 +326,10 @@ class RunRequest:
             raise ValueError(f"policy names project {self.policy.project_id}, not {state.project_id}")
         self._validate_recipe_bindings()
         StateIntegrityRequest(state, self.root_bindings)  # current audio and fixed inputs, exactly once each
+        if isinstance(self.configuration.criteria, ProblemFeedbackCriteria) and (
+            self.daw_session is not None or state.daw is not None
+        ):
+            raise ValueError("problem-feedback verification is offline only in this increment")
         if self.daw_session is not None:
             require_instance(self.daw_session, DawSessionConfig, "RunRequest.daw_session")
             self.daw_session.validate_against(state)

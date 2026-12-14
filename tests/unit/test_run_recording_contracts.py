@@ -432,7 +432,7 @@ def make_acceptance(expected=INITIAL, number=1):
 
 
 def test_reason_values_and_groups():
-    assert len(TerminationReason) == 43  # E2c adds the unchanged bell-EQ stop
+    assert len(TerminationReason) == 44  # Includes the unchanged ducking stop.
     assert all(r.value == r.name.lower() for r in TerminationReason)
     for reason in TerminationReason:
         for outcome in RunOutcome:
@@ -446,6 +446,7 @@ def test_reason_values_and_groups():
                     "NO_CHANGE_PROPOSED",
                     "EXPLORATORY_GAIN_UNCHANGED",
                     "EXPLORATORY_EQ_UNCHANGED",  # E2c: same no-effect outcome, separate operation
+                    "EXPLORATORY_DUCKING_UNCHANGED",
                     "INSUFFICIENT_EVIDENCE",
                     "MISSING_CONTEXT",
                     "CONFLICTING_CONSTRAINTS",
@@ -472,6 +473,7 @@ def test_reason_values_and_groups():
                     "NO_CHANGE_PROPOSED",
                     "EXPLORATORY_GAIN_UNCHANGED",
                     "EXPLORATORY_EQ_UNCHANGED",  # E2c: same no-effect outcome, separate operation
+                    "EXPLORATORY_DUCKING_UNCHANGED",
                     "INSUFFICIENT_EVIDENCE",
                     "MISSING_CONTEXT",
                     "CONFLICTING_CONSTRAINTS",

@@ -25,6 +25,7 @@ ANALYSIS = f"{ADAPTERS}.dsp_analysis"
 JOURNAL = f"{ADAPTERS}.journal"
 AUDIO_IO = f"{ADAPTERS}.audio_io"
 DECISION_AGENT = f"{ADAPTERS}.decision_agent"
+BASELINES = f"{ADAPTERS}.baselines"
 RECORDS = f"{PKG}.core.records"
 PORTS = f"{PKG}.core.ports"
 SRC = Path(__file__).resolve().parents[2] / "src"
@@ -170,12 +171,14 @@ def _s(*names: str) -> set[str]:
 # G10: exact edges inside the rendering adapter (module -> (project imports, third-party packages)).
 RENDERING_EDGES = {
     "dsp": (set(), {"numpy", "scipy"}),  # scipy: causal bell-EQ sosfilt (bounded-EQ plan E1a)
+    # D0 Kick-controlled Bass band ducking kernel (dynamic-EQ plan Ã‚Â§10, 2026-12-13): reuses the bell kernel only.
+    "ducking": (_a("dsp"), {"numpy"}),
     # locations and integrity moved to adapters.audio_io (ADR-028); their edges are AUDIO_IO_EDGES.
     "workspaces": (_s("locations") | _r("artifacts", "project", "rendering"), set()),
     "revalidation": (_a("workspaces"), set()),
     "wav_output": (_a("workspaces", "revalidation") | _r("mix", "observation"), {"numpy", "soundfile"}),
     "gain_mix": (
-        _a("dsp", "wav_output", "workspaces")
+        _a("dsp", "ducking", "wav_output", "workspaces")  # ducking: D1 step 3, ADR-074
         | _s("integrity", "locations")
         | _r("actions", "artifacts", "identifiers", "rendering"),
         {"numpy"},
@@ -196,6 +199,19 @@ RENDERING_EDGES = {
     ),
 }
 ANALYSIS_EDGES = {
+    # D1 (ADR-074, 2026-12-13): verified-file pair metrics; no rendering import.
+    "file_ducking": (
+        {f"{ANALYSIS}.ducking", f"{ANALYSIS}.file_analyzer", f"{PORTS}.analysis"}
+        | _r("analysis", "artifacts", "identifiers", "observation", "results", "verification", "verification_evidence"),
+        set(),
+    ),
+    "ducking": ({f"{ANALYSIS}.levels"} | _r("ducking"), {"numpy", "scipy"}),
+    "descriptive": ({f"{ANALYSIS}.levels", f"{ANALYSIS}.band_spectrum"} | _r("observation"), {"numpy"}),
+    "file_descriptive": (
+        {f"{ANALYSIS}.descriptive", f"{ANALYSIS}.band_spectrum", f"{ANALYSIS}.file_analyzer"}
+        | _r("identifiers", "invariants", "observation", "verification", "verification_evidence"),
+        set(),
+    ),
     "io": (set(), {"numpy", "soundfile"}),
     "features": (set(), {"numpy", "scipy"}),
     "analysis": ({f"{ANALYSIS}.features", f"{ANALYSIS}.io"}, set()),
@@ -207,21 +223,21 @@ ANALYSIS_EDGES = {
     "framing": (set(), {"numpy"}),
     # dist10 long-window spectral kernel (front-end contract revision 3, Task 3C, 2026-11-12): stdlib and NumPy only.
     "long_spectrum": (set(), {"numpy"}),
-    # dist10 short-window spectral kernel (front-end contract §3.2, Task 3E, 2026-11-12): stdlib and NumPy only.
+    # dist10 short-window spectral kernel (front-end contract Ã‚Â§3.2, Task 3E, 2026-11-12): stdlib and NumPy only.
     "short_spectrum": (set(), {"numpy"}),
-    # dist10 spectral unpredictability cw (front-end contract §3.2, Task 3F, 2026-11-12): stdlib and NumPy only.
+    # dist10 spectral unpredictability cw (front-end contract Ã‚Â§3.2, Task 3F, 2026-11-12): stdlib and NumPy only.
     "unpredictability": (set(), {"numpy"}),
-    # dist10 long partition accumulator eb/cb (front-end contract §3.3, Task 3H, 2026-11-12): stdlib and NumPy only.
+    # dist10 long partition accumulator eb/cb (front-end contract Ã‚Â§3.3, Task 3H, 2026-11-12): stdlib and NumPy only.
     "partitions": (set(), {"numpy"}),
-    # dist10 spreading and tonality input (front-end contract §3.4, Task 3J, 2026-11-12): stdlib and NumPy only.
+    # dist10 spreading and tonality input (front-end contract Ã‚Â§3.4, Task 3J, 2026-11-12): stdlib and NumPy only.
     "spreading": (set(), {"numpy"}),
-    # dist10 partition thresholds (front-end contract §3.5, Task 3L, 2026-11-16): stdlib and NumPy only.
+    # dist10 partition thresholds (front-end contract Ã‚Â§3.5, Task 3L, 2026-11-16): stdlib and NumPy only.
     "thresholds": (set(), {"numpy"}),
-    # dist10 long scale-factor-band mapping (front-end contract §3.6, Task 3N, 2026-11-16): stdlib and NumPy only.
+    # dist10 long scale-factor-band mapping (front-end contract Ã‚Â§3.6, Task 3N, 2026-11-16): stdlib and NumPy only.
     "bands": (set(), {"numpy"}),
     # Descriptive third-octave Welch band spectrum (bounded-EQ plan E1b, 2026-12-07): result records and SciPy Welch.
     "band_spectrum": (_r("observation"), {"numpy", "scipy"}),
-    # dist10 clip-to-band front end (front-end contract §2-§3.6, Task 3O, 2026-11-16): composes exactly the reviewed
+    # dist10 clip-to-band front end (front-end contract Ã‚Â§2-Ã‚Â§3.6, Task 3O, 2026-11-16): composes exactly the reviewed
     # kernels; stdlib and NumPy only otherwise.
     "front_end": (
         {
@@ -239,7 +255,7 @@ ANALYSIS_EDGES = {
         },
         {"numpy"},
     ),
-    # dist10 WAV input boundary (ADR-029, Proposed; front-end contract §2.1, Task 3P, 2026-11-17): the shared
+    # dist10 WAV input boundary (ADR-029, Proposed; front-end contract Ã‚Â§2.1, Task 3P, 2026-11-17): the shared
     # audio_io verification path and the artifact record; NumPy otherwise. No other dsp_analysis module.
     "wav_input": (_s("integrity", "limits", "locations") | _r("artifacts"), {"numpy"}),
     "file_analyzer": (
@@ -339,30 +355,55 @@ JOURNAL_EDGES = {
 DECISION_AGENT_EDGES = {
     "config": (set(), set()),
     "prompt": (
-        {f"{DECISION_AGENT}.{m}" for m in ("config", "request", "response")}
+        {f"{DECISION_AGENT}.{m}" for m in ("config", "dynamics", "equalization", "request", "response")}
         | _r("decision_exchange", "identifiers"), set(),
     ),
     "transport": ({f"{DECISION_AGENT}.config"}, {"anthropic", "httpx2"}),
     "claude": (
-        {f"{DECISION_AGENT}.{m}" for m in ("config", "equalization", "prompt", "request", "response", "transport")}
+        {f"{DECISION_AGENT}.{m}" for m in ("config", "equalization", "objective_calculation", "prompt", "request",
+                                           "response", "transport")}
         | {f"{PORTS}.coordinator_runtime", f"{PORTS}.decision_audit"}
         | _r("decision", "decision_exchange", "results"), set(),
     ),
     "coverage": (_r("decision_exchange", "diagnosis", "identifiers", "masking_diagnosis", "masking_measurement", "observation"), set()),  # ADR-048 packet v4
     # Bounded-EQ E2d (2026-12-07): frozen record-only interface context.
-    "equalization": (_r("admission", "capabilities", "coordinator_runtime", "invariants", "masking_measurement", "mix", "verification"), set()),
+    "equalization": ({f"{DECISION_AGENT}.dynamics"} | _r("admission", "capabilities", "coordinator_runtime", "identifiers", "invariants", "masking_measurement", "mix", "verification"), set()),
+    # C2b (2026-12-11): frozen record-only calculation context and its public report projection; no core.loop.
+    "objective_calculation": (_r("coordinator_runtime", "decision", "decision_exchange", "identifiers", "invariants",
+                                 "objective_calculation", "objectives", "provider_run", "verification"), set()),
+    # D1 dynamics-only packet/schema context is record-only and keeps old identities separate.
+    "dynamics": (_r("admission", "capabilities", "coordinator_runtime", "ducking", "identifiers", "mix", "verification"), set()),
     "request": (
-        {f"{DECISION_AGENT}.coverage", f"{DECISION_AGENT}.equalization"}
+        {f"{DECISION_AGENT}.dynamics", f"{DECISION_AGENT}.coverage", f"{DECISION_AGENT}.equalization", f"{DECISION_AGENT}.objective_calculation"}
         | _r("actions", "capabilities", "context", "decision", "decision_exchange", "diagnosis", "feedback", "identifiers",
-           "invariants", "objectives", "observation", "verification", "masking_diagnosis", "equalization"),  # objectives: ADR-046 packet v3
+           "invariants", "objectives", "observation", "verification", "masking_diagnosis", "equalization", "ducking"),  # objectives: ADR-046 packet v3
         set(),
     ),
     "response": (
-        {f"{DECISION_AGENT}.request", f"{PORTS}.coordinator_runtime", f"{PORTS}.decision"}
-        | _r("actions", "decision", "decision_exchange", "identifiers", "invariants", "results", "masking_diagnosis", "equalization"),
+        {f"{DECISION_AGENT}.dynamics", f"{DECISION_AGENT}.equalization", f"{DECISION_AGENT}.request", f"{PORTS}.coordinator_runtime", f"{PORTS}.decision"}
+        | _r("actions", "decision", "decision_exchange", "identifiers", "invariants", "results", "masking_diagnosis", "equalization", "ducking"),
         set(),
     ),
 }  # fmt: skip
+
+
+# ADR-075 (2026-12-14): deterministic DecisionMaker; no provider, DSP or loop imports.
+BASELINE_EDGES = {
+    "context_rules": (
+        {f"{PORTS}.decision"}
+        | _r("actions", "context", "decision", "ducking", "equalization", "feedback", "identifiers",
+             "invariants", "observation", "results", "verification"), set(),
+    ),
+}  # fmt: skip
+
+
+# Approved contextual increment: exact record/projection edges, no architectural exception.
+DECISION_AGENT_EDGES["contextual"] = (_r("controller_assessment", "diagnosis", "identifiers", "observation"), set())
+for _module in ("request", "response"):
+    DECISION_AGENT_EDGES[_module][0].add(f"{DECISION_AGENT}.contextual")
+ANALYSIS_EDGES["file_ducking"][0].add(f"{RECORDS}.ducking")
+ANALYSIS_EDGES["file_ducking"][1].add("numpy")
+BASELINE_EDGES["context_rules"][0].update(_r("controller_assessment", "diagnosis", "musical_context"))
 
 
 def test_rendering_and_analysis_modules_are_exactly_the_planned_ones():
@@ -373,8 +414,17 @@ def test_rendering_and_analysis_modules_are_exactly_the_planned_ones():
     assert {n for n in MODULES if n.startswith(DECISION_AGENT + ".")} == {
         f"{DECISION_AGENT}.{m}" for m in DECISION_AGENT_EDGES
     }
+    assert {n for n in MODULES if n.startswith(BASELINES + ".")} == {f"{BASELINES}.{m}" for m in BASELINE_EDGES}
     adapter_packages = {n for n in MODULES if n.count(".") == 2 and n.startswith(ADAPTERS + ".")}
-    assert adapter_packages == {RENDERING, ANALYSIS, JOURNAL, AUDIO_IO, DECISION_AGENT, f"{ADAPTERS}.fl_studio"}
+    assert adapter_packages == {
+        RENDERING,
+        ANALYSIS,
+        JOURNAL,
+        AUDIO_IO,
+        DECISION_AGENT,
+        BASELINES,
+        f"{ADAPTERS}.fl_studio",
+    }
 
 
 @pytest.mark.parametrize("module", sorted(RENDERING_EDGES))
@@ -397,10 +447,15 @@ def test_decision_agent_edges_are_exactly_the_permitted_ones(module):
     assert _edges(f"{DECISION_AGENT}.{module}") == DECISION_AGENT_EDGES[module]
 
 
+@pytest.mark.parametrize("module", sorted(BASELINE_EDGES))
+def test_baseline_edges_are_exactly_the_permitted_ones(module):
+    assert _edges(f"{BASELINES}.{module}") == BASELINE_EDGES[module]
+
+
 def test_adapter_package_initializers_contain_only_a_docstring():
     # Exact AST shape (Codex review of M3): one string expression and nothing else, so an import-free
     # assignment or call in an initializer fails too.
-    for package in (ADAPTERS, RENDERING, ANALYSIS, JOURNAL, AUDIO_IO):
+    for package in (ADAPTERS, RENDERING, ANALYSIS, JOURNAL, AUDIO_IO, BASELINES):
         body = ast.parse(MODULES[package].read_text(encoding="utf-8")).body
         assert len(body) == 1, package
         assert isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant), package
@@ -448,6 +503,8 @@ def test_dsp_analysis_loads_no_legacy_layer_rendering_driver_or_provider():  # G
     [
         "levels",
         "file_analyzer",
+        "descriptive",
+        "file_descriptive",
         "masking",
         "framing",
         "long_spectrum",

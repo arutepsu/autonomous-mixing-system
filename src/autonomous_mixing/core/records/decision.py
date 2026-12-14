@@ -7,6 +7,7 @@ from autonomous_mixing.core.records.actions import Action
 from autonomous_mixing.core.records.budgets import BudgetLimits, BudgetUsage
 from autonomous_mixing.core.records.capabilities import ActionCapabilityView
 from autonomous_mixing.core.records.context import MusicalContext
+from autonomous_mixing.core.records.controller_assessment import ControllerAssessmentSet
 from autonomous_mixing.core.records.diagnosis import DiagnosisReport, validate_diagnosis_references
 from autonomous_mixing.core.records.feedback import DecisionHistory, validate_decision_history
 from autonomous_mixing.core.records.identifiers import (
@@ -125,8 +126,24 @@ class ProposeExploratoryAction:
         require_instance(self.justification, ActionJustification, "ProposeExploratoryAction.justification")
 
 
+@dataclass(frozen=True)
+class ProposeVerificationAction:
+    """A bounded trial addressing explicit public verification targets, not a diagnosis or permission."""
+
+    action: Action
+    expected_effect: str
+    target_ids: tuple[ConditionId, ...]
+    justification: ActionJustification
+
+    def __post_init__(self) -> None:
+        require_instance(self.action, Action, "ProposeVerificationAction.action")
+        require_text(self.expected_effect, "ProposeVerificationAction.expected_effect")
+        require_tuple_of(self.target_ids, ConditionId, "verification targets", nonempty=True, distinct=True)
+        require_instance(self.justification, ActionJustification, "ProposeVerificationAction.justification")
+
+
 # The proposal outcomes: all carry an action that admission, budgets, control and verification handle alike.
-ACTION_PROPOSALS = (ProposeAction, ProposeObjectiveAction, ProposeExploratoryAction)
+ACTION_PROPOSALS = (ProposeAction, ProposeObjectiveAction, ProposeExploratoryAction, ProposeVerificationAction)
 
 
 @dataclass(frozen=True)
@@ -182,7 +199,14 @@ class Decision:
     evidence_ids: tuple[ObservationId, ...]
     rationale: str
     controller: ControllerIdentity
-    outcome: ProposeAction | ProposeObjectiveAction | ProposeExploratoryAction | NoChange | Abstain
+    outcome: (
+        ProposeAction
+        | ProposeObjectiveAction
+        | ProposeExploratoryAction
+        | ProposeVerificationAction
+        | NoChange
+        | Abstain
+    )
 
     def __post_init__(self) -> None:
         require_instance(self.decision_id, DecisionId, "Decision.decision_id")
@@ -308,7 +332,13 @@ class Situation:
         snapshot, audio = self.state.snapshot, self.state.audio
         self.context.validate_against(snapshot)
         for observation in self.observations:
-            validate_observation_sources(observation, audio.artifacts, audio, snapshot)
+            validate_observation_sources(
+                observation,
+                audio.artifacts,
+                audio,
+                snapshot,
+                processing_inputs=tuple(g.input_artifact for g in self.state.processing.track_gains),
+            )
         self.scope.validate_against(snapshot)
         _require_criteria_within(self.criteria, self.scope, snapshot)
         validate_diagnosis_references(
@@ -321,6 +351,9 @@ class Situation:
 @dataclass(frozen=True)
 class DecisionResponse:
     decision: Decision
+    assessment: ControllerAssessmentSet | None = None
 
     def __post_init__(self) -> None:
         require_instance(self.decision, Decision, "DecisionResponse.decision")
+        if self.assessment is not None:
+            require_instance(self.assessment, ControllerAssessmentSet, "controller assessment collection")

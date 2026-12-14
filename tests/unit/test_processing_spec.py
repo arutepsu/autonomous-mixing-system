@@ -54,8 +54,9 @@ def test_valid_complete_specification():
     spec = _spec()
     # Bounded-EQ plan E2b appends one ADR-061 allowlisted trailing field; the original fields stay required.
     declared = {f.name: f for f in dataclasses.fields(ProcessingSpec)}
-    assert set(declared) == set(FIELDS) | {"eq_rule"}
+    assert set(declared) == set(FIELDS) | {"eq_rule", "ducking_rule"}
     assert declared["eq_rule"].default is None and spec.eq_rule is None
+    assert declared["ducking_rule"].default is None and spec.ducking_rule is None  # D1 step 1, ADR-074
     assert all(getattr(spec, name) == value for name, value in FIELDS.items())
 
 

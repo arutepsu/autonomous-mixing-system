@@ -150,3 +150,10 @@ E2e follow-up (7 December 2026, uncommitted): verified-file descriptive Welch ra
 
 
 E2f follow-up (7 December 2026, uncommitted): a typed owned offline runtime now composes audited agent decisions, descriptive spectral measurements, single-slot bell/gain rendering and existing technical verification/recovery. Its end-to-end software tests use scripted non-network provider responses. FR-08 has offline engineering support; this is not live-provider or perceptual validation. FR-13 remains partial: no resonance diagnosis or reference-restoring correction method has been established. Reopen is evidence inspection only; offline interrupted execution is not resumed.
+
+
+## Authoritative-proposal alignment — owner decision, 14 December 2026
+
+The current research baseline is `C:/uni/Thesis Proposal – AI Mixing Agents.pdf` (nine slides, SHA-256 c4d7c42d50397b6bade2794913f125db01bf8885992de43b0d3b10d01167c5bd). It supersedes earlier scope assumptions where they conflict: preserve P1 masking, P2 buildup/resonance, P3 stereo/phase and FL Studio as prototype DAW. Plural title does not require multiple agents. The original optional-DAW and P1-only contingency text is historical, not permission to silently narrow the current thesis.
+
+Owner-approved WP0–WP5 mapping and exact implemented context, fixed-control evidence, controller-assessment and public-intake contracts are recorded in the existing 14 December context implementation note and ADR-075. Controller-specific diagnosis/planning remains separate from deterministic DSP qualification, shared admission/safety and runtime verification. Original/reference/injection material is evaluator-only for the proposal-aligned evaluation. The historical RMS comparison's disclosed reference-derived scalar remains a technical-study limitation, not the new evaluation's target source. No musical threshold, calibrated detector or general musical-improvement result is approved by these engineering changes.

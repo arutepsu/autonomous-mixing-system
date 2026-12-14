@@ -151,7 +151,12 @@ def analyze(
     """Returns (observations | None, stop). ``bindings`` are the roots of exactly ``state``'s current members."""
     configuration = progress.request.configuration
     analysis_request = AnalysisRequest(
-        state, configuration.scope, configuration.analysis_spec, progress.request.analysis_definitions, bindings
+        state,
+        configuration.scope,
+        configuration.analysis_spec,
+        progress.request.analysis_definitions,
+        bindings,
+        processing_controls=progress.request.policy.ducking_permissions,
     )
     progress, (intent_id, _, stop, _) = gate(
         progress,

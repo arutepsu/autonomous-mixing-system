@@ -4,6 +4,7 @@ from autonomous_mixing.core.records.verification import (
     AbsoluteGuard,
     AcceptanceCriteria,
     AssessmentMode,
+    BoundProblemFeedbackCriteria,
     CheckStatus,
     DeltaGuard,
     ExploratoryCriteria,
@@ -57,7 +58,7 @@ def validate_verification_references(result: VerificationResult, criteria: Accep
         for guard in criteria.guards:
             if by_id[guard.condition_id].status is CheckStatus.FAIL:
                 raise ValueError(f"ACCEPTED result has failing guard {guard.condition_id}")
-        if result.target_status is TargetStatus.UNMET:
+        if result.target_status is TargetStatus.UNMET and not isinstance(criteria, BoundProblemFeedbackCriteria):
             for improvement in criteria.improvements:
                 if by_id[improvement.condition_id].status is not CheckStatus.PASS:
                     raise ValueError(

@@ -15,6 +15,7 @@ from autonomous_mixing.core.records.verification import (
     AcceptanceCriteria,
     AssessmentMode,
     BaselineReference,
+    BoundProblemFeedbackCriteria,
     DeltaGuard,
     ImprovementCondition,
 )
@@ -143,3 +144,26 @@ class VerificationAssessment:
                 known = observations.setdefault(observation.observation_id, observation)
                 if known != observation:
                     raise ValueError(f"observation ID {observation.observation_id} has conflicting contents")
+
+
+@dataclass(frozen=True)
+class TargetedVerificationAssessment(VerificationAssessment):
+    """Versioned assessment preserving the admitted proposal's exact selected targets."""
+
+    selected_target_ids: tuple[ConditionId, ...]
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        require_instance(self.criteria, BoundProblemFeedbackCriteria, "target-bound criteria")
+        require_tuple_of(
+            self.selected_target_ids,
+            ConditionId,
+            "selected targets",
+            nonempty=self.mode is AssessmentMode.ATTEMPT,
+            distinct=True,
+        )
+        known = {t.condition_id for t in self.criteria.targets}
+        if not set(self.selected_target_ids) <= known:
+            raise ValueError("selected targets are not in the frozen criteria")
+        if self.mode is AssessmentMode.INITIAL and self.selected_target_ids:
+            raise ValueError("initial assessment cannot name an action's targets")

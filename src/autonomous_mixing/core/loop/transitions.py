@@ -12,6 +12,7 @@ from autonomous_mixing.core.records.actions import (
     validate_receipt_against_checkpoint,
 )
 from autonomous_mixing.core.records.artifacts import ArtifactKind, AudioArtifact
+from autonomous_mixing.core.records.ducking import ProjectDuckingState, SetTrackDucking, TrackDuckingState
 from autonomous_mixing.core.records.equalization import ProjectEqState, SetTrackBellEq, TrackEqState
 from autonomous_mixing.core.records.identifiers import CheckpointId, TrackId
 from autonomous_mixing.core.records.invariants import require_instance, require_utc
@@ -21,6 +22,12 @@ from autonomous_mixing.core.records.project import (
     ProjectState,
     TrackGainState,
 )
+
+
+def action_target_track(action: Action) -> TrackId:
+    """The track whose output an action changes; a ducking control is only read (ADR-074)."""
+    operation = action.operation
+    return operation.target_track_id if isinstance(operation, SetTrackDucking) else operation.track_id
 
 
 def validate_gain_execution(previous: ProjectState, receipt: ExecutionReceipt, action: Action) -> None:
@@ -48,7 +55,7 @@ def validate_gain_execution(previous: ProjectState, receipt: ExecutionReceipt, a
     # Receipt project, before revision, superseded membership and no candidate-ID reuse.
     validate_receipt_against_checkpoint(receipt, previous.audio)
 
-    target = action.operation.track_id
+    target = action_target_track(action)
     if not any(gain.track_id == target for gain in previous.processing.track_gains):
         raise ValueError(f"track {target} has no explicit gain state; no baseline is assumed")
     affected = [artifact for artifact in previous.audio.artifacts if target in artifact.source_track_ids]
@@ -100,7 +107,7 @@ def derive_candidate_project_state(
 
     audio = derive_candidate_checkpoint(previous.audio, receipt, checkpoint_id)
     revision = audio.revision
-    target = action.operation.track_id
+    target = action_target_track(action)
     snapshot = ProjectSnapshot(previous.project_id, revision, captured_at, previous.snapshot.tracks)
     gains = tuple(
         TrackGainState(gain.track_id, gain.input_artifact, action.operation.value_db)
@@ -119,4 +126,19 @@ def derive_candidate_project_state(
         if new is not None and not any(t.track_id == target for t in slots):
             slots.append(TrackEqState(target, new))
     eq = ProjectEqState(previous.project_id, revision, tuple(slots)) if slots else None
-    return ProjectState(snapshot, ProjectProcessingState(previous.project_id, revision, gains), audio, equalization=eq)
+    # ADR-074: every action carries the ducking slots to the new revision; a ducking action replaces or clears only
+    # its target's slot (never silently dropped by a gain or EQ action).
+    ducks = [] if previous.ducking is None else list(previous.ducking.tracks)
+    if isinstance(action.operation, SetTrackDucking):
+        new_duck = action.operation.setting
+        ducks = [t for t in ducks if t.target_track_id != target]
+        if new_duck is not None:
+            ducks.append(TrackDuckingState(target, new_duck))
+    ducking = ProjectDuckingState(previous.project_id, revision, tuple(ducks)) if ducks else None
+    return ProjectState(
+        snapshot,
+        ProjectProcessingState(previous.project_id, revision, gains),
+        audio,
+        equalization=eq,
+        ducking=ducking,
+    )

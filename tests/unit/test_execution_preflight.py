@@ -766,6 +766,7 @@ def test_preflight_codes_are_exactly_the_planned_set():
         "DAW_CONTROLLED_STATE",  # ADR-035: the offline renderer never executes a DAW-controlled state
         "UNSUPPORTED_EQ_STATE",  # E2c: EQ needs a rendering rule
         "UNSUPPORTED_PARAMETER",  # E2c: below-Nyquist bell parameters
+        "UNSUPPORTED_DUCKING_STATE",  # D1 step 2, ADR-074
     ]
 
 

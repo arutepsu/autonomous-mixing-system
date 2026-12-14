@@ -63,3 +63,16 @@ The real-component programmatic runtime is implemented, uncommitted for review (
 ### R5C C4 engineering update — 2026-11-24
 
 `daw status` now reports provider-bound runs read-only: stored provider identity and digests, plus unverified recorded state, authority, usage and awaiting export, without opening audit or evidence files, MIDI or a provider. Stale "unavailable decision maker" guidance is corrected (ADR-043 Proposed; uncommitted for review). With C1–C4, the R5C operator CLI is complete in software. It is tested with simulated transports and synthetic files only; live integrated development (R6) and musical validation remain unperformed.
+
+### 14 December 2026 — approved WP mapping and research priority
+
+WP0 baseline/compatibility; WP1 typed optional context; WP2 fixed-control ducking provenance; WP3 controller-owned multi-assessments/action references; WP4 public/evaluator intake; WP5 integration and documentation are the owner-approved engineering increment. Exact contracts/status are in `../research/2026-12-14-context-and-rule-controller-implementation.md`; final test evidence is appended there after completion. No static-baseline expansion or musical default is authorised. The next research focus is the actual P1 evidence domain, HT04's missing target-improvement verification, and bounded P2/P3 case contracts, as detailed in `../research/2026-12-14-targeted-research-gap-findings.md`. P1 qualification must not indefinitely block P2/P3. Preserve the completed technical RMS comparison and negative results. No held-out tuning or general musical-improvement claim follows.
+
+
+### ADR-076 engineering acceptance - 14 December 2026
+
+The Project Owner formally accepted [ADR-076](../decisions/0076-problem-specific-verification.md) after the final independent targeted review closed F01-F03. The current offline problem-mode contract is **packet 16 / claude_problem_prompt@2 / decision_problem_response@2**, with frozen per-target progress/protection bindings, selected-target verification and report-to-attempt/acceptance consistency. Packet 15 is the superseded unbound historical contract, not the current executable interface. Historical records retain their original semantics and historical problem-mode replay requires preserved source.
+
+Accepted evidence: 794 focused tests and 1,205 disjoint compatibility tests passed; 28 added regression cases; 453 current Python hashes, 918 recovery hashes and 940 receipt hashes verified. No additional full-suite run is claimed. The accepted implementation and copied verification evidence are physically preserved under the task workspace outputs/adr-076-accepted-20261214-v001, with complete hash inventories.
+
+This closes the problem-specific verification **engineering** package on the accepted WP0-WP5 baseline. Preservation covers explicitly configured guards only; reporting establishes internal consistency, not database authenticity, waveform reanalysis or perceptual success. Scientific criteria/calibration, autonomous problem discovery, native DAW problem mode and alternative-action retries remain separate work. P1, P2 and P3 remain in research scope; this milestone qualifies none of their scientific detection or correction claims.

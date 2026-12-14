@@ -64,9 +64,28 @@ def test_existing_gain_only_records_encode_byte_for_byte_unchanged(name):
 
 
 def test_production_allowlist_holds_only_reviewed_eq_entries():
-    # E2a shipped an empty allowlist; E2b's exact six entries are pinned in test_equalization_records.py.
+    # E2a shipped an empty allowlist; E2b's exact six entries are pinned in test_equalization_records.py and the two
+    # D1 ducking entries (ADR-074) in test_ducking_records.py.
     assert all(
-        field in {"equalization", "eq_permissions", "bell_eq", "eq_actions", "eq_rule", "target_eq"}
+        field
+        in {
+            "equalization",
+            "eq_permissions",
+            "bell_eq",
+            "eq_actions",
+            "eq_rule",
+            "target_eq",
+            "ducking",
+            "ducking_rule",
+            "ducking_permissions",
+            "ducking_actions",
+            "target_ducking",
+            # Approved WP0-WP5 optional fields, exact tag/field set pinned separately.
+            "structured",
+            "assessment",
+            "processing_control",
+            "processing_controls",
+        }
         for _, field in record_codec.OMITTABLE_DEFAULT_FIELDS
     )
 

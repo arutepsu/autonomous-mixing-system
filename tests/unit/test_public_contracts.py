@@ -22,8 +22,9 @@ from autonomous_mixing.core.records.admission import (
     PreflightResult,
     RejectedAction,
 )
+from autonomous_mixing.core.records.ducking import TrackDuckingPermission
 from autonomous_mixing.core.records.equalization import BellEqSetting, TrackEqPermission
-from autonomous_mixing.core.records.rendering import RenderedCandidate, RenderFailure, RenderOutcome
+from autonomous_mixing.core.records.rendering import RenderDucking, RenderedCandidate, RenderFailure, RenderOutcome
 from autonomous_mixing.core.records.results import PortFailure, PortFailureCode, PortResult, Success
 
 
@@ -57,12 +58,14 @@ def test_port_protocols_and_outcome_unions_keep_their_shape():
         ProposeAction,
         ProposeExploratoryAction,
         ProposeObjectiveAction,
+        ProposeVerificationAction,
     )
 
     assert typing.get_args(typing.get_type_hints(Decision)["outcome"]) == (
         ProposeAction,
         ProposeObjectiveAction,
         ProposeExploratoryAction,
+        ProposeVerificationAction,  # 2026-12-14: additive public-task verification proposal
         NoChange,
         Abstain,
     )
@@ -179,6 +182,16 @@ def test_task1_constructor_function_and_protocol_signatures_match_the_baseline()
     expected[AnalysisResponse][1:1] = [
         ("evidence", Parameter.POSITIONAL_OR_KEYWORD, (), tuple[AnalysisEvidenceReference, ...])
     ]
+    # Approved WP1-WP3: optional typed extensions; all preceding fields remain exact.
+    from autonomous_mixing.core.records.controller_assessment import ControllerAssessmentSet
+    from autonomous_mixing.core.records.ducking import TrackDuckingPermission
+
+    expected[AnalysisRequest][-1:-1] = [
+        ("processing_controls", Parameter.POSITIONAL_OR_KEYWORD, (), tuple[TrackDuckingPermission, ...])
+    ]
+    expected[DecisionResponse][-1:-1] = [
+        ("assessment", Parameter.POSITIONAL_OR_KEYWORD, None, ControllerAssessmentSet | None)
+    ]
     for obj, signature in expected.items():
         assert _params(obj) == signature, obj.__qualname__
 
@@ -209,6 +222,8 @@ def test_admission_signatures_match_the_baseline():
         )[:-1]
         + [
             ("eq_permissions", Parameter.POSITIONAL_OR_KEYWORD, (), tuple[TrackEqPermission, ...]),
+            # D1 step 2, ADR-074
+            ("ducking_permissions", Parameter.POSITIONAL_OR_KEYWORD, (), tuple[TrackDuckingPermission, ...]),
             ("return", None),
         ],  # fmt: skip
         ActionAdmissionRequest: _fields(
@@ -234,6 +249,7 @@ def test_admission_signatures_match_the_baseline():
         ("OUT_OF_BOUNDS", "out_of_bounds"),
         ("NO_EQ_PERMISSION", "no_eq_permission"),  # E2c
         ("UNSUPPORTED_OPERATION", "unsupported_operation"),  # E2c
+        ("NO_DUCKING_PERMISSION", "no_ducking_permission"),  # D1 step 2, ADR-074
     ]
 
 
@@ -315,6 +331,7 @@ def test_execution_signatures_match_the_baseline():
         # Deliberate extension, bounded-EQ plan E2b (2026-12-07, ADR-061 allowlist): None renders no EQ.
         + [
             ("target_eq", Parameter.POSITIONAL_OR_KEYWORD, None, BellEqSetting | None),
+            ("target_ducking", Parameter.POSITIONAL_OR_KEYWORD, None, RenderDucking | None),  # D1 step 3
             ("return", None),
         ],  # fmt: skip
         RenderEvidence: _fields(
@@ -360,6 +377,7 @@ def test_execution_signatures_match_the_baseline():
         "DAW_CONTROLLED_STATE",  # ADR-035
         "UNSUPPORTED_EQ_STATE",  # E2c: EQ needs a rendering rule
         "UNSUPPORTED_PARAMETER",  # E2c: below-Nyquist bell parameters
+        "UNSUPPORTED_DUCKING_STATE",  # D1 step 2, ADR-074
     ]
 
 
@@ -437,6 +455,10 @@ def test_cross_record_and_derivation_signatures_are_preserved():
         ),
         validate_attempt_references: params(("attempt", CorrectionAttempt), ("run", RunRecord), ("decision", Decision)),
     }
+    # WP2 explicitly authorizes only declared fixed processing dependencies, never arbitrary historical sources.
+    expected[validate_observation_sources][-1:-1] = [
+        ("processing_inputs", Parameter.KEYWORD_ONLY, (), tuple[AudioArtifact, ...])
+    ]
     for function, signature in expected.items():
         assert _signature(function) == signature, function.__name__
 

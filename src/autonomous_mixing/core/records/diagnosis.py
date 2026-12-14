@@ -287,7 +287,13 @@ def validate_diagnosis_references(
             raise ValueError(f"candidate {candidate.candidate_id} cites missing observations: {', '.join(missing)}")
         for observation_id in candidate.evidence_ids:
             if observation_id not in checked:
-                validate_observation_sources(by_id[observation_id], state.audio.artifacts, state.audio, snapshot)
+                validate_observation_sources(
+                    by_id[observation_id],
+                    state.audio.artifacts,
+                    state.audio,
+                    snapshot,
+                    processing_inputs=tuple(g.input_artifact for g in state.processing.track_gains),
+                )
                 checked.add(observation_id)
         all_unavailable = all(isinstance(by_id[o].result, Unavailable) for o in candidate.evidence_ids)
         if all_unavailable and not candidate.evidence.insufficient_evidence:

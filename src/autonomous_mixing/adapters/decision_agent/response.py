@@ -43,8 +43,18 @@ are decided by the existing gate, admission and capability checks, which this mo
 
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
+from autonomous_mixing.adapters.decision_agent.contextual import assessment_schema, parse_assessments
+from autonomous_mixing.adapters.decision_agent.dynamics import DYNAMICS_PACKET, DYNAMICS_RESPONSE
+from autonomous_mixing.adapters.decision_agent.equalization import (
+    CONTEXT_PACKET,
+    CONTEXT_RESPONSE,
+    MIXED_PACKET,
+    MIXED_RESPONSE,
+    PROBLEM_PACKET,
+    PROBLEM_RESPONSE,
+)
 from autonomous_mixing.adapters.decision_agent.request import project_decision_input
 from autonomous_mixing.core.ports.coordinator_runtime import IdentitySource
 from autonomous_mixing.core.ports.decision import validate_decision_response
@@ -59,6 +69,7 @@ from autonomous_mixing.core.records.decision import (
     ProposeAction,
     ProposeExploratoryAction,
     ProposeObjectiveAction,
+    ProposeVerificationAction,
     Situation,
 )
 from autonomous_mixing.core.records.decision_exchange import (
@@ -70,6 +81,7 @@ from autonomous_mixing.core.records.decision_exchange import (
     ResponseEnvelope,
     canonical_json,
 )
+from autonomous_mixing.core.records.ducking import SetTrackDucking
 from autonomous_mixing.core.records.equalization import SetTrackBellEq
 from autonomous_mixing.core.records.identifiers import (
     ActionId,
@@ -269,29 +281,52 @@ RESPONSE_JSON_SCHEMA = canonical_json(_SCHEMA_DOCUMENT)
 def response_identity_for(packet: DecisionPacket) -> VersionRef:
     """Version fixed by the recorded packet family, not by a reply's operation."""
     require_instance(packet, DecisionPacket, "packet")
-    if packet.schema.name != "autonomous_mixing.decision_packet" or packet.schema.version not in ("6", "7", "8", "9"):
+    if packet.schema == PROBLEM_PACKET:
+        return PROBLEM_RESPONSE
+    if packet.schema == CONTEXT_PACKET:
+        return CONTEXT_RESPONSE
+    if packet.schema == MIXED_PACKET:
+        return MIXED_RESPONSE
+    if packet.schema == DYNAMICS_PACKET:
+        return DYNAMICS_RESPONSE
+    versions = ("6", "7", "8", "9", "10")  # 10: C2b objective-calculation packet, gain response schema 4 (ADR-068)
+    if packet.schema.name != "autonomous_mixing.decision_packet" or packet.schema.version not in versions:
         raise ValueError("unsupported recorded packet schema for decision response")
     return EQ_RESPONSE_SCHEMA if packet.schema.version == "9" else RESPONSE_SCHEMA
 
 
-def _eq_schema(document) -> dict:
+def _eq_schema(document, *, mixed=False, contextual=False, problem=False) -> dict:
     evidence = tuple(sorted(o["alias"] for o in document["observations"] if o["current"]))
     candidates = tuple(sorted(c["alias"] for c in document["diagnosis"]["problem_candidates"]))
     gain_tracks = tuple(sorted(c["track"] for c in document["actions"]["set_track_gain"]))
     eq_tracks = tuple(sorted(c["track"] for c in document["actions"]["set_track_bell_eq"]))
-    tracks = tuple(sorted(set(gain_tracks) | set(eq_tracks)))
+    duck_tracks = tuple(a["track"] for a in document["actions"].get("set_track_ducking", [])) if mixed else ()
+    tracks = tuple(sorted(set(gain_tracks) | set(eq_tracks) | set(duck_tracks)))
     options = document["decision_options"]
     proposal = options["propose_action"]["available"]
-    exploring = options["propose_exploratory_action"]["available"]
+    exploring = options["propose_verification_action" if problem else "propose_exploratory_action"]["available"]
     usable = any(o["current"] and "value" in o["result"] for o in document["observations"])
-    if proposal is not bool(candidates and tracks) or exploring is not bool(usable and tracks):
+    if not problem and (proposal is not bool(candidates and tracks) or exploring is not bool(usable and tracks)):
         raise ValueError("EQ packet proposal availability contradicts observations, candidates or controls")
     # Feedback criteria have no approved target; objective-driven EQ is unsupported.
     if options["propose_objective_action"]["available"]:
         raise ValueError("EQ feedback packet cannot offer an objective proposal")
     result = _schema_document(evidence, candidates, tracks, proposal=proposal, exploratory=exploring)
-    result["$id"] = f"{EQ_RESPONSE_SCHEMA.name}@{EQ_RESPONSE_SCHEMA.version}"
+    identity = (
+        PROBLEM_RESPONSE
+        if problem
+        else CONTEXT_RESPONSE
+        if contextual
+        else MIXED_RESPONSE
+        if mixed
+        else EQ_RESPONSE_SCHEMA
+    )
+    result["$id"] = f"{identity.name}@{identity.version}"
     for variant in result["oneOf"]:
+        if contextual:
+            extension = assessment_schema(document)
+            variant["properties"].update(extension)
+            variant["required"].extend(extension)
         kind = variant["properties"]["type"]["const"]
         if kind not in ("propose_action", "propose_exploratory_action"):
             continue
@@ -316,7 +351,31 @@ def _eq_schema(document) -> dict:
                     },
                 }
             )
+        if mixed:
+            for action in document["actions"]["set_track_ducking"]:
+                actions.append(
+                    {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": ["operation", "track", "control_track", "depth_db"],
+                        "properties": {
+                            "operation": {"const": "set_track_ducking"},
+                            "track": {"type": "string", "enum": [action["track"]]},
+                            "control_track": {"type": "string", "enum": [action["control_track"]]},
+                            "depth_db": {"type": "number"},
+                        },
+                    }
+                )
         variant["properties"]["action"] = {"oneOf": actions} if len(actions) > 1 else actions[0]
+        if problem:
+            variant["properties"]["type"] = {"const": "propose_verification_action"}
+            variant["properties"]["verification_targets"] = {
+                "type": "array",
+                "items": {"type": "string", "enum": [t["alias"] for t in document["criteria"]["targets"]]},
+                "minItems": 1,
+                "uniqueItems": True,
+            }
+            variant["required"].append("verification_targets")
     return result
 
 
@@ -333,8 +392,42 @@ def response_schema_for(packet: DecisionPacket) -> dict:
     identity = response_identity_for(packet)
     if document.get("schema") != [packet.schema.name, packet.schema.version]:
         raise ValueError("packet schema label differs from payload")
-    if identity == EQ_RESPONSE_SCHEMA:
-        return _eq_schema(document)
+    if identity == PROBLEM_RESPONSE:
+        return _eq_schema(document, mixed="set_track_ducking" in document["actions"], contextual=True, problem=True)
+    if identity in (EQ_RESPONSE_SCHEMA, MIXED_RESPONSE, CONTEXT_RESPONSE, PROBLEM_RESPONSE):
+        return _eq_schema(
+            document,
+            mixed=identity in (MIXED_RESPONSE, CONTEXT_RESPONSE, PROBLEM_RESPONSE),
+            contextual=identity == CONTEXT_RESPONSE,
+        )
+    if identity == DYNAMICS_RESPONSE:
+        evidence = tuple(sorted(o["alias"] for o in document["observations"] if o["current"]))
+        actions = document["actions"]["set_track_ducking"]
+        tracks = tuple(a["track"] for a in actions)
+        schema = _schema_document(
+            evidence,
+            (),
+            tracks,
+            proposal=False,
+            exploratory=document["decision_options"]["propose_exploratory_action"]["available"],
+        )
+        schema["$id"] = f"{identity.name}@{identity.version}"
+        for variant in schema["oneOf"]:
+            props = variant["properties"]
+            if props["type"]["const"] == "propose_exploratory_action":
+                (action,) = actions
+                props["action"] = {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["operation", "track", "control_track", "depth_db"],
+                    "properties": {
+                        "operation": {"const": "set_track_ducking"},
+                        "track": {"enum": [action["track"]], "type": "string"},
+                        "control_track": {"enum": [action["control_track"]], "type": "string"},
+                        "depth_db": {"type": "number"},
+                    },
+                }
+        return schema
     evidence = tuple(sorted(o["alias"] for o in document["observations"] if o["current"]))
     candidates = tuple(sorted(c["alias"] for c in document["diagnosis"]["problem_candidates"]))
     tracks = tuple(sorted(g["track"] for g in document["actions"]["set_track_gain"]))
@@ -499,11 +592,25 @@ class _References:
 
 
 def _require_binding(
-    packet: DecisionPacket, situation: Situation, objectives=(), coverage=None, *, eq_context=None
+    packet: DecisionPacket,
+    situation: Situation,
+    objectives=(),
+    coverage=None,
+    *,
+    eq_context=None,
+    objective_context=None,
+    dynamics_context=None,
 ) -> None:
     """The packet must be exactly the projection of ``situation``, its objective evidence and its coverage context:
-    payload contents, binding and withheld text."""
-    payload, binding = project_decision_input(situation, objectives, coverage, eq_context=eq_context)
+    payload contents, binding and withheld text. A C2b report is recalculated, never trusted from the packet."""
+    payload, binding = project_decision_input(
+        situation,
+        objectives,
+        coverage,
+        eq_context=eq_context,
+        objective_context=objective_context,
+        dynamics_context=dynamics_context,
+    )
     if [packet.schema.name, packet.schema.version] != json.loads(payload)["schema"]:
         raise ValueError("the packet schema label differs from its projected payload schema")
     if packet.binding != binding:
@@ -537,11 +644,14 @@ def parse_decision_response(
     objectives=(),
     coverage=None,
     eq_context=None,
+    objective_context=None,
+    dynamics_context=None,
 ) -> PortResult[DecisionResponse]:
     """Parse one recorded public response of ``request`` for ``situation`` into a validated ``DecisionResponse``.
 
     ``objectives`` is the call's objective evidence (ADR-046); its approvals are what an objective-driven proposal may
-    name. Without it, such a proposal is invalid. ``coverage`` is the context the packet was built with (ADR-048)."""
+    name. Without it, such a proposal is invalid. ``coverage`` is the context the packet was built with (ADR-048);
+    ``objective_context`` the owned objective run's frozen context (C2b, ADR-068), with which it is reprojected."""
     require_instance(public_response, RecordedDecisionResponse, "public_response")
     require_instance(request, DecisionExchangeRequest, "request")
     packet = request.packet
@@ -558,7 +668,15 @@ def parse_decision_response(
             f"{expected_schema.version} and never reinterprets or revalidates another version"
         )
     objectives = tuple(objectives)
-    _require_binding(packet, situation, objectives, coverage, eq_context=eq_context)
+    _require_binding(
+        packet,
+        situation,
+        objectives,
+        coverage,
+        eq_context=eq_context,
+        objective_context=objective_context,
+        dynamics_context=dynamics_context,
+    )
     envelope = public_response.envelope
     if envelope is ResponseEnvelope.REFUSED:
         return PortFailure(PortFailureCode.UNAVAILABLE, "the provider refused the request; this is not a model "
@@ -573,11 +691,55 @@ def parse_decision_response(
         return _invalid(f"[size]: the body is {len(body)} bytes, above the {limits.max_response_bytes}-byte bound")
     try:
         document = _strict_document(body)
-        parts = _interpret(document, _References(packet.binding), eq_enabled=expected_schema == EQ_RESPONSE_SCHEMA)
-        if expected_schema == EQ_RESPONSE_SCHEMA and parts["type"] in (
+        assessment_data = None
+        if expected_schema in (CONTEXT_RESPONSE, PROBLEM_RESPONSE):
+            names = set(assessment_schema(json.loads(packet.payload)))
+            if not names <= document.keys():
+                raise _Invalid("shape", "the contextual reply requires its explicit assessment collection")
+            assessment_data = {key: document[key] for key in names}
+            document = {key: value for key, value in document.items() if key not in names}
+        task_targets = None
+        if expected_schema == PROBLEM_RESPONSE:
+            kind = document.get("type")
+            if kind not in ("propose_verification_action", "no_change", "abstain"):
+                raise _Invalid("type", "problem mode requires a verification proposal, no_change or abstain")
+            if kind == "propose_verification_action":
+                refs = _References(packet.binding)
+                task_targets = refs.many(
+                    document.get("verification_targets"), AliasKind.CONDITION, "verification_targets"
+                )
+                if not task_targets:
+                    raise _Invalid("shape", "verification_targets must not be empty")
+                document = {key: value for key, value in document.items() if key != "verification_targets"}
+                document["type"] = "propose_exploratory_action"
+        parts = _interpret(
+            document,
+            _References(packet.binding),
+            eq_enabled=expected_schema in (EQ_RESPONSE_SCHEMA, MIXED_RESPONSE, CONTEXT_RESPONSE, PROBLEM_RESPONSE),
+            dynamics_enabled=expected_schema == DYNAMICS_RESPONSE,
+            mixed_enabled=expected_schema in (MIXED_RESPONSE, CONTEXT_RESPONSE, PROBLEM_RESPONSE),
+        )
+        if task_targets is not None:
+            parts.update(type="propose_verification_action", targets=task_targets)
+        if (
+            expected_schema in (DYNAMICS_RESPONSE, MIXED_RESPONSE, CONTEXT_RESPONSE, PROBLEM_RESPONSE)
+            and parts.get("operation") == "set_track_ducking"
+        ):
+            public = json.loads(packet.payload)
+            action = document["action"]
+            if not public["decision_options"][parts["type"]]["available"] or not any(
+                (action["track"], action["control_track"]) == (a["track"], a["control_track"])
+                and a["depth_db"][0] <= parts["depth_db"] <= a["depth_db"][1]
+                for a in public["actions"]["set_track_ducking"]
+            ):
+                raise _Invalid("reference.unavailable", "ducking pair or depth is outside the advertised control")
+        if expected_schema in (EQ_RESPONSE_SCHEMA, MIXED_RESPONSE, CONTEXT_RESPONSE, PROBLEM_RESPONSE) and parts[
+            "type"
+        ] in (
             "propose_action",
             "propose_exploratory_action",
             "propose_objective_action",
+            "propose_verification_action",
         ):
             public = json.loads(packet.payload)
             if not public["decision_options"][parts["type"]]["available"]:
@@ -596,10 +758,27 @@ def parse_decision_response(
                 raise _Invalid("reference.hypothesis", "interaction hypotheses are not an action basis")
     except _Invalid as error:
         return _invalid(str(error))
-    return _construct(parts, situation, identities, tuple(e.approval for e in objectives))
+    result = _construct(parts, situation, identities, tuple(e.approval for e in objectives))
+    if assessment_data is not None and isinstance(result, Success):
+        try:
+            refs = _References(packet.binding)
+            assessment = parse_assessments(
+                assessment_data,
+                situation,
+                json.loads(packet.payload),
+                lambda v: refs.one(v, AliasKind.TRACK, "assessment track"),
+                lambda v: refs.one(v, AliasKind.CURRENT_OBSERVATION, "assessment evidence"),
+            )
+            result = Success(replace(result.value, assessment=assessment))
+            validate_decision_response(situation, result.value, tuple(e.approval for e in objectives))
+        except (ValueError, TypeError, KeyError, OverflowError, _Invalid) as error:
+            return _invalid(f"[assessment]: {error}")
+    return result
 
 
-def _interpret(document: dict, refs: _References, *, eq_enabled=False) -> dict:
+def _interpret(
+    document: dict, refs: _References, *, eq_enabled=False, dynamics_enabled=False, mixed_enabled=False
+) -> dict:
     kind = document.get("type")
     if not isinstance(kind, str) or kind not in _KEYS:
         raise _Invalid("type", f"unsupported response type {kind!r}")
@@ -625,6 +804,13 @@ def _interpret(document: dict, refs: _References, *, eq_enabled=False) -> dict:
         action = document["action"]
         if not isinstance(action, dict):
             raise _Invalid("shape", "action must be one object")
+        is_ducking = dynamics_enabled or (mixed_enabled and action.get("operation") == "set_track_ducking")
+        if is_ducking:
+            if kind != "propose_exploratory_action" or action.get("operation") != "set_track_ducking":
+                raise _Invalid("value", "the dynamics interface accepts only exploratory ducking actions")
+            _exact_keys(action, {"operation", "track", "control_track", "depth_db"}, "action")
+            parts["control_track"] = refs.one(action["control_track"], AliasKind.TRACK, "action.control_track")
+            parts["depth_db"] = _number(action["depth_db"], "action.depth_db")
         if kind == "propose_objective_action":
             addressed = document["addressed_objective"]
             if not isinstance(addressed, str):
@@ -632,14 +818,16 @@ def _interpret(document: dict, refs: _References, *, eq_enabled=False) -> dict:
             parts["objective"] = refs.one(addressed, AliasKind.CONDITION, "addressed_objective")
         is_eq = eq_enabled and action.get("operation") == "set_track_bell_eq"
         keys = {"operation", "track", "gain_db"} | ({"centre_frequency_hz", "q"} if is_eq else set())
-        _exact_keys(action, keys, "action")
+        if not is_ducking:
+            _exact_keys(action, keys, "action")
         if is_eq and kind == "propose_objective_action":
             raise _Invalid("value", "objective proposals support gain only")
-        if not is_eq and (not isinstance(action["operation"], str) or action["operation"] != "set_track_gain"):
+        if not is_eq and not is_ducking and action["operation"] != "set_track_gain":
             raise _Invalid("value", f"unsupported operation {action['operation']!r}")
         parts["operation"] = action["operation"]
         parts["track"] = refs.one(action["track"], AliasKind.TRACK, "action.track")
-        parts["gain_db"] = _number(action["gain_db"], "action.gain_db")
+        if not is_ducking:
+            parts["gain_db"] = _number(action["gain_db"], "action.gain_db")
         if is_eq:
             parts["centre_frequency_hz"] = _number(action["centre_frequency_hz"], "action.centre_frequency_hz")
             parts["q"] = _number(action["q"], "action.q")
@@ -672,7 +860,12 @@ def _construct(
 ) -> PortResult[DecisionResponse]:
     state, context = situation.state, situation.context
     decision_id = DecisionId(_token(identities))  # identity-source errors are wiring errors and propagate
-    proposing = parts["type"] in ("propose_action", "propose_objective_action", "propose_exploratory_action")
+    proposing = parts["type"] in (
+        "propose_action",
+        "propose_objective_action",
+        "propose_exploratory_action",
+        "propose_verification_action",
+    )
     action_id = ActionId(_token(identities)) if proposing else None
     try:
         if parts["type"] == "no_change":
@@ -681,7 +874,9 @@ def _construct(
             outcome = Abstain(parts["reason"], parts["requested_context"])
         else:
             operation = (
-                SetTrackBellEq(TrackId(parts["track"]), parts["centre_frequency_hz"], parts["gain_db"], parts["q"])
+                SetTrackDucking(TrackId(parts["track"]), TrackId(parts["control_track"]), parts["depth_db"])
+                if parts["operation"] == "set_track_ducking"
+                else SetTrackBellEq(TrackId(parts["track"]), parts["centre_frequency_hz"], parts["gain_db"], parts["q"])
                 if parts["operation"] == "set_track_bell_eq"
                 else SetTrackGain(TrackId(parts["track"]), parts["gain_db"])
             )
@@ -690,6 +885,10 @@ def _construct(
             if parts["type"] == "propose_objective_action":
                 outcome = ProposeObjectiveAction(action, parts["expected_effect"], ConditionId(parts["objective"]),
                                                  justification)  # fmt: skip
+            elif parts["type"] == "propose_verification_action":
+                outcome = ProposeVerificationAction(
+                    action, parts["expected_effect"], tuple(ConditionId(c) for c in parts["targets"]), justification
+                )
             elif parts["type"] == "propose_exploratory_action":
                 outcome = ProposeExploratoryAction(action, parts["expected_effect"], justification)
             else:

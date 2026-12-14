@@ -9,6 +9,18 @@ output format is the response schema restricted to the call's own aliases (``res
 import json
 
 from autonomous_mixing.adapters.decision_agent.config import ClaudeConfig
+from autonomous_mixing.adapters.decision_agent.dynamics import DYNAMICS_PROMPT, DYNAMICS_RESPONSE
+from autonomous_mixing.adapters.decision_agent.equalization import (
+    CONTEXT_PROMPT,
+    CONTEXT_RESPONSE,
+    MIXED_PROMPT,
+    MIXED_RESPONSE,
+    PROBLEM_PROMPT,
+    PROBLEM_RESPONSE,
+    ContextualInterfaceContext,
+    MixedInterfaceContext,
+    ProblemInterfaceContext,
+)
 from autonomous_mixing.adapters.decision_agent.request import PacketLimits, build_decision_packet
 from autonomous_mixing.adapters.decision_agent.response import (
     EQ_RESPONSE_SCHEMA,
@@ -113,7 +125,19 @@ EQ_SYSTEM = (
 )
 
 
-def interface_versions(eq_context=None):
+def interface_versions(eq_context=None, dynamics_context=None):
+    if isinstance(eq_context, ProblemInterfaceContext):
+        return PROBLEM_PROMPT, PROBLEM_RESPONSE
+    if isinstance(eq_context, ContextualInterfaceContext):
+        return CONTEXT_PROMPT, CONTEXT_RESPONSE
+    if isinstance(eq_context, MixedInterfaceContext):
+        if dynamics_context is not None:
+            raise ValueError("mixed and dynamics-only contexts cannot combine")
+        return MIXED_PROMPT, MIXED_RESPONSE
+    if dynamics_context is not None:
+        if eq_context is not None:
+            raise ValueError("the dynamics and EQ interfaces cannot be combined")
+        return DYNAMICS_PROMPT, DYNAMICS_RESPONSE
     return (PROMPT, RESPONSE_SCHEMA) if eq_context is None else (EQ_PROMPT, EQ_RESPONSE_SCHEMA)
 
 
@@ -194,18 +218,85 @@ class ClaudeRequestTooLarge(ValueError):
 
 
 def build_claude_request(
-    situation, *, config: ClaudeConfig, exchange_id, requested_at, objectives=(), coverage=None, eq_context=None
+    situation,
+    *,
+    config: ClaudeConfig,
+    exchange_id,
+    requested_at,
+    objectives=(),
+    coverage=None,
+    eq_context=None,
+    objective_context=None,
+    dynamics_context=None,
 ):
     """``objectives`` (ADR-046) is the call's objective evidence and ``coverage`` (ADR-048) its frozen policy context; both
-    are part of the packet and its fingerprint."""
+    are part of the packet and its fingerprint. ``objective_context`` (C2b, ADR-068) is threaded to packet
+    construction only: system text, prompt labels and the response schema family are unchanged in both modes."""
+    if objective_context is not None:
+        binding = getattr(getattr(objective_context, "request", None), "provider_binding", None)
+        if eq_context is not None or (getattr(binding, "prompt", None), getattr(binding, "response_schema", None)) != (
+            PROMPT,
+            RESPONSE_SCHEMA,
+        ):
+            raise ValueError("the objective calculation context requires the gain prompt and response schema family")
     packet = build_decision_packet(situation, limits=PacketLimits(config.max_request_bytes), objectives=objectives,
-                                   coverage=coverage, eq_context=eq_context)  # fmt: skip
+                                   coverage=coverage, eq_context=eq_context,
+                                   objective_context=objective_context, dynamics_context=dynamics_context)  # fmt: skip
+    system = SYSTEM if eq_context is None else EQ_SYSTEM
+    if isinstance(eq_context, MixedInterfaceContext):
+        system = (
+            "Return one JSON decision using the supplied schema and public packet evidence. Choose at most one "
+            "advertised gain, single-slot bell EQ or fixed-control band-ducking action, or no_change/abstain. "
+            "Use the declared musical roles and producer preferences to explain which qualities a change preserves. "
+            "An anchor role is not a boost instruction or hard protection; genre and tempo prescribe no fixed gain. "
+            "Distinguish whole-track level, persistent band colour and control-conditioned interaction. "
+            "Do not infer a defect, hidden processing, reference or an optimal amount from tool availability, "
+            "the midpoint of a range, or technical acceptance. Amounts and predicted effects need an explicit "
+            "evidence/intent basis; state uncertainty and choose no_change or abstain when a trial is unjustified. "
+            "Gain is absolute application gain; bell settings replace one slot; ducking is an absolute depth "
+            "on the advertised pair with fixed profile. Zero resets or clears a nonzero setting; repeating the "
+            "current setting is no movement. Preserve other processing. A render and fresh measurement decide "
+            "technical guards, not musical quality."
+        )
+    if isinstance(eq_context, ContextualInterfaceContext):
+        system += (
+            " Return explicit controller assessments for as many families/scopes as justified. "
+            "Distinguish hypotheses, insufficient evidence, no supported hypothesis and not assessed. "
+            "An empty list is not an all-clear; explain it. Link an action that addresses hypotheses "
+            "to the relevant assessment IDs. Otherwise label the action exploratory. Never claim calibrated detection. "
+            "Unknown or conflicting optional context stays unknown; do not infer intent from genre or BPM. "
+            "Use typed facts for context and preserve original producer notes. Fixed processing-control "
+            "observations describe the declared input tap and envelope, not the current control-track audio."
+        )
+    if isinstance(eq_context, ProblemInterfaceContext):
+        system = (
+            "Return one JSON decision using the supplied schema and public evidence. Choose one advertised bounded "
+            "gain, bell EQ or fixed-control ducking action with explicit verification_targets, or no_change/abstain. "
+            "The supplied target-to-progress bindings and preservation guards are the immutable task contract. "
+            "Each selected target must improve sufficiently or become newly satisfied; unrelated progress is insufficient. "
+            "An already satisfied target alone does not justify an ineffective intervention. "
+            "They do not establish perceptual validity or a calibrated masking/resonance/phase diagnosis. "
+            "Interpret measurements and optional musical context yourself; do not infer missing intent or a reference. "
+            "State controller assessments and uncertainty, linking hypotheses when appropriate. "
+            "Gain and slots are absolute; zero resets/clears and an exact repeat is no movement. "
+            "After rendering fresh measurements decide all checks. Partial accepted improvement may iterate; "
+            "target attainment stops. Failed verification restores and stops; unavailable evidence cannot be success. "
+            "Technical execution, retention, minimum improvement, target attainment and preservation are separate."
+        )
+    if dynamics_context is not None:
+        system = (
+            "Return exactly one JSON decision using the supplied schema and only the packet's public evidence. "
+            "You may propose an absolute ducking depth for the advertised control and target pair. Zero clears "
+            "the slot. The Kick control and all detector parameters are fixed. Choose no change or abstain when "
+            "a ducking trial is not justified. Treat every measurement as descriptive; a technical guard pass "
+            "does not establish musical improvement. Do not infer hidden processing, case labels or a reference."
+        )
     text = canonical_json(
         {
             "model": config.model,
             "max_tokens": config.max_tokens,
             "temperature": config.temperature,
-            "system": SYSTEM if eq_context is None else EQ_SYSTEM,
+            "system": system,
             "messages": [{"role": "user", "content": packet.payload}],
             "stream": False,
             "output_config": {
@@ -221,7 +312,7 @@ def build_claude_request(
         packet,
         text,
         sha256_text(text),
-        interface_versions(eq_context)[0],
+        interface_versions(eq_context, dynamics_context)[0],
         response_identity_for(packet),
         provider_identity(config),
         requested_at,

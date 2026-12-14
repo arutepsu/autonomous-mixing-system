@@ -5,6 +5,7 @@ from enum import Enum
 
 from autonomous_mixing.core.records.actions import Action
 from autonomous_mixing.core.records.decision import Decision, Situation
+from autonomous_mixing.core.records.ducking import TrackDuckingPermission
 from autonomous_mixing.core.records.equalization import TrackEqPermission
 from autonomous_mixing.core.records.identifiers import (
     ArtifactId,
@@ -49,6 +50,8 @@ class ActionAdmissionPolicy:
     # Bounded-EQ plan E2b (ADR-061 allowlist): explicit bell-EQ permissions; empty denies every EQ action. Admission
     # checks these independently of gain permissions (E2c).
     eq_permissions: tuple[TrackEqPermission, ...] = ()
+    # ADR-074 (Proposed), D1 step 2: explicit ducking pairs, one per target; empty denies every ducking action.
+    ducking_permissions: tuple[TrackDuckingPermission, ...] = ()
 
     def __post_init__(self) -> None:
         require_instance(self.reference, VersionRef, "ActionAdmissionPolicy.reference")
@@ -73,6 +76,18 @@ class ActionAdmissionPolicy:
         eq_tracks = [permission.track_id for permission in self.eq_permissions]
         if len(set(eq_tracks)) != len(eq_tracks):
             raise ValueError("ActionAdmissionPolicy.eq_permissions must have at most one permission per track")
+        require_tuple_of(
+            self.ducking_permissions,
+            TrackDuckingPermission,
+            "ActionAdmissionPolicy.ducking_permissions",
+            nonempty=False,
+            distinct=False,
+        )
+        ducking_targets = [permission.target_track_id for permission in self.ducking_permissions]
+        if len(set(ducking_targets)) != len(ducking_targets):
+            raise ValueError("ActionAdmissionPolicy.ducking_permissions must have at most one permission per target")
+        if len(self.ducking_permissions) > 1:  # D1: one ducking pair per state (owner decision 2026-12-13)
+            raise ValueError("ActionAdmissionPolicy.ducking_permissions grants at most one ducking pair in D1")
 
 
 @dataclass(frozen=True)
@@ -98,6 +113,7 @@ class AdmissionRejectionCode(Enum):
     OUT_OF_BOUNDS = "out_of_bounds"
     NO_EQ_PERMISSION = "no_eq_permission"
     UNSUPPORTED_OPERATION = "unsupported_operation"
+    NO_DUCKING_PERMISSION = "no_ducking_permission"  # ADR-074: no permission for exactly this target/control pair
 
 
 @dataclass(frozen=True)
@@ -194,6 +210,8 @@ class PreflightCode(Enum):
     # E2c: the processing specification must explicitly support any requested or retained EQ.
     UNSUPPORTED_EQ_STATE = "unsupported_eq_state"
     UNSUPPORTED_PARAMETER = "unsupported_parameter"
+    # ADR-074: requested or retained ducking needs the declared ducking rule (and, until D1 step 3, is refused).
+    UNSUPPORTED_DUCKING_STATE = "unsupported_ducking_state"
 
 
 @dataclass(frozen=True)

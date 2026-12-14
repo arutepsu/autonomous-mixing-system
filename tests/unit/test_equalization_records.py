@@ -227,7 +227,9 @@ ENTRIES = {
 
 
 def test_production_allowlist_is_exactly_the_planned_eq_fields():
-    assert record_codec.OMITTABLE_DEFAULT_FIELDS == frozenset(ENTRIES)
+    # D1 step 1 (ADR-074) adds two ducking entries; the complete set is pinned in test_ducking_records.py.
+    eq_fields = {"equalization", "eq_permissions", "bell_eq", "eq_actions", "eq_rule", "target_eq"}
+    assert {e for e in record_codec.OMITTABLE_DEFAULT_FIELDS if e[1] in eq_fields} == frozenset(ENTRIES)
 
 
 @pytest.mark.parametrize("entry", sorted(ENTRIES))

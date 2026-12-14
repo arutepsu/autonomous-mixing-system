@@ -95,3 +95,7 @@ One file per decision, named `NNNN-short-title.md`. Accepted ADRs are not edited
 - [ADR-066: Read-only objective gain calculator](0066-read-only-objective-gain-calculator.md) - Proposed; C1 pure library, no runtime/provider activation.
 
 - [ADR-067: Owned audited offline gain-objective runtime](0067-owned-offline-objective-runtime.md) - Proposed; C2a, calculator selection null only, no C2b.
+
+| [ADR-075](0075-context-and-shared-tool-selection.md) | Public musical context, shared gain/EQ/ducking choice and configured deterministic decision adapter | Proposed |
+
+| [ADR-076](0076-problem-specific-verification.md) | Explicit public-task verification in the shared offline feedback loop (current bound packet 16) | Accepted |

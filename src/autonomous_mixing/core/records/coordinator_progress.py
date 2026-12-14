@@ -14,6 +14,7 @@ from autonomous_mixing.core.records.coordinator_runtime import ClockReading, Run
 from autonomous_mixing.core.records.daw_correction import DawCorrectionPlan
 from autonomous_mixing.core.records.decision import ACTION_PROPOSALS, Decision
 from autonomous_mixing.core.records.diagnosis import DiagnosisReport
+from autonomous_mixing.core.records.ducking import SetTrackDucking
 from autonomous_mixing.core.records.equalization import SetTrackBellEq
 from autonomous_mixing.core.records.feedback import DecisionFeedback
 from autonomous_mixing.core.records.identifiers import ArtifactId, AttemptId, DecisionCallId, ExecutionId, Revision
@@ -154,10 +155,41 @@ class PreparedCorrection:
             if gain is None:
                 raise ValueError("EQ requires an explicit gain state")
             expected_gain = gain.gain_db
-        if (operation.track_id, expected_gain) != (self.plan.target_track_id, self.plan.requested_gain_db):
+        elif isinstance(operation, SetTrackDucking):  # ADR-074: offline only; gain and EQ of the target unchanged
+            if isinstance(self.plan, DawCorrectionPlan):
+                raise ValueError("native DAW ducking is not supported")
+            target_eq = (
+                next(
+                    (t.setting for t in self.before.equalization.tracks if t.track_id == operation.target_track_id),
+                    None,
+                )
+                if self.before.equalization
+                else None
+            )
+            gain = next(
+                (g for g in self.before.processing.track_gains if g.track_id == operation.target_track_id), None
+            )
+            if gain is None:
+                raise ValueError("ducking requires an explicit gain state")
+            expected_gain = gain.gain_db
+        else:
+            raise ValueError(f"PreparedCorrection does not support {type(operation).__name__}")
+        target = operation.target_track_id if isinstance(operation, SetTrackDucking) else operation.track_id
+        if (target, expected_gain) != (self.plan.target_track_id, self.plan.requested_gain_db):
             raise ValueError("PreparedCorrection action differs from its render operation")
         if isinstance(self.plan, RenderPlan) and self.plan.target_eq != target_eq:
             raise ValueError("PreparedCorrection plan does not preserve the full target EQ chain")
+        if isinstance(self.plan, RenderPlan):  # ADR-074: the requested or retained ducking slot of the target
+            expected_ducking = (
+                operation.setting
+                if isinstance(operation, SetTrackDucking)
+                else next((t.setting for t in self.before.ducking.tracks if t.target_track_id == target), None)
+                if self.before.ducking
+                else None
+            )
+            planned = None if self.plan.target_ducking is None else self.plan.target_ducking.setting
+            if planned != expected_ducking:
+                raise ValueError("PreparedCorrection plan does not preserve the target's ducking")
         if isinstance(self.plan, DawCorrectionPlan):
             self.plan.validate_against(self.before)
 

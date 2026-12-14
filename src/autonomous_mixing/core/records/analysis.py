@@ -8,6 +8,7 @@ inspects no path and implies no scientific validity of a measurement method.
 
 from dataclasses import dataclass
 
+from autonomous_mixing.core.records.ducking import TrackDuckingPermission
 from autonomous_mixing.core.records.identifiers import ObservationId, VersionRef
 from autonomous_mixing.core.records.integrity import ArtifactRootBinding
 from autonomous_mixing.core.records.invariants import require_instance, require_tuple_of
@@ -84,6 +85,7 @@ class AnalysisRequest:
     specification: AnalysisSpec
     definitions: tuple[MeasurementDefinition, ...]
     root_bindings: tuple[ArtifactRootBinding, ...]
+    processing_controls: tuple[TrackDuckingPermission, ...] = ()
 
     def __post_init__(self) -> None:
         require_instance(self.state, ProjectState, "AnalysisRequest.state")
@@ -92,6 +94,17 @@ class AnalysisRequest:
         self.scope.validate_against(self.state.snapshot)
         self._validate_definitions()
         self._validate_root_bindings()
+        require_tuple_of(
+            self.processing_controls,
+            TrackDuckingPermission,
+            "analysis processing controls",
+            nonempty=False,
+            distinct=True,
+        )
+        for control in self.processing_controls:
+            self.state.snapshot.require_known_tracks(
+                (control.target_track_id, control.control_track_id), "analysis processing pair"
+            )
 
     def _validate_definitions(self) -> None:
         require_tuple_of(

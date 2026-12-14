@@ -7,6 +7,7 @@ problem, a justified proposal, execution permission or proof that rendering is s
 
 from dataclasses import dataclass
 
+from autonomous_mixing.core.records.ducking import AvailableTrackDucking, DuckingDepthBounds
 from autonomous_mixing.core.records.equalization import AvailableTrackEq, BellEqBounds
 from autonomous_mixing.core.records.identifiers import ContextId, ProjectId, Revision, TrackId, VersionRef
 from autonomous_mixing.core.records.invariants import require_finite, require_instance, require_text, require_tuple_of
@@ -43,9 +44,13 @@ class RendererCapabilities:
     gain_bounds: GainBounds | None
     # Bounded-EQ plan E2b (ADR-061 allowlist): None declares no bell-EQ support.
     bell_eq: BellEqBounds | None = None
+    # ADR-074 (Proposed): None declares no ducking support; otherwise the supported depth range.
+    ducking: DuckingDepthBounds | None = None
 
     def __post_init__(self) -> None:
         require_instance(self.reference, VersionRef, "RendererCapabilities.reference")
+        if self.ducking is not None:
+            require_instance(self.ducking, DuckingDepthBounds, "RendererCapabilities.ducking")
         if self.gain_bounds is not None:
             require_instance(self.gain_bounds, GainBounds, "RendererCapabilities.gain_bounds")
         if self.bell_eq is not None:
@@ -84,6 +89,8 @@ class ActionCapabilityView:
     gain_actions: tuple[AvailableTrackGain, ...]
     # Bounded-EQ plan E2b (ADR-061 allowlist): advertised bell-EQ targets, derived from permission and renderer intersections.
     eq_actions: tuple[AvailableTrackEq, ...] = ()
+    # ADR-074 (Proposed): advertised ducking targets with their bound control, profile and intersected depth range.
+    ducking_actions: tuple[AvailableTrackDucking, ...] = ()
 
     def __post_init__(self) -> None:
         require_instance(self.project_id, ProjectId, "ActionCapabilityView.project_id")
@@ -111,3 +118,18 @@ class ActionCapabilityView:
         eq_outside = [str(t) for t in eq_tracks if t not in self.scope.track_ids]
         if eq_outside:
             raise ValueError(f"ActionCapabilityView.eq_actions names tracks outside its scope: {', '.join(eq_outside)}")
+        require_tuple_of(
+            self.ducking_actions,
+            AvailableTrackDucking,
+            "ActionCapabilityView.ducking_actions",
+            nonempty=False,
+            distinct=False,
+        )
+        targets = [action.target_track_id for action in self.ducking_actions]
+        if len(set(targets)) != len(targets):
+            raise ValueError("ActionCapabilityView.ducking_actions must have at most one entry per target")
+        targets_outside = [str(t) for t in targets if t not in self.scope.track_ids]
+        if targets_outside:
+            raise ValueError(
+                f"ActionCapabilityView.ducking_actions names targets outside its scope: {', '.join(targets_outside)}"
+            )

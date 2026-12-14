@@ -4,6 +4,7 @@ from collections.abc import Iterable
 from typing import Protocol
 
 from autonomous_mixing.core.records.context import MusicalContext
+from autonomous_mixing.core.records.controller_assessment import ActionBasis
 from autonomous_mixing.core.records.decision import (
     ACTION_PROPOSALS,
     Decision,
@@ -11,8 +12,10 @@ from autonomous_mixing.core.records.decision import (
     ProposeAction,
     ProposeExploratoryAction,
     ProposeObjectiveAction,
+    ProposeVerificationAction,
     Situation,
 )
+from autonomous_mixing.core.records.ducking import SetTrackDucking
 from autonomous_mixing.core.records.identifiers import ObservationId
 from autonomous_mixing.core.records.invariants import require_instance
 from autonomous_mixing.core.records.objectives import (
@@ -20,10 +23,10 @@ from autonomous_mixing.core.records.objectives import (
     ObjectiveEvidence,
     validate_objective_approvals,
 )
-from autonomous_mixing.core.records.observation import Observation
+from autonomous_mixing.core.records.observation import MeasuredScalar, Observation
 from autonomous_mixing.core.records.project import ProjectSnapshot
 from autonomous_mixing.core.records.results import PortResult
-from autonomous_mixing.core.records.verification import ExploratoryCriteria
+from autonomous_mixing.core.records.verification import ExploratoryCriteria, ProblemFeedbackCriteria
 
 
 class DecisionMaker(Protocol):
@@ -81,6 +84,69 @@ def _validate_structure(request: Situation, response: DecisionResponse) -> None:
             f"decision controller {decision.controller.name}@{decision.controller.version} does not match "
             f"the requested controller {request.controller.name}@{request.controller.version}"
         )
+    assessment = response.assessment
+    if assessment is not None:
+        if (assessment.project_id, assessment.revision, assessment.context_id, assessment.context_version) != (
+            request.state.project_id,
+            request.state.revision,
+            request.context.context_id,
+            request.context.version,
+        ):
+            raise ValueError("controller assessments have stale state/context bindings")
+        action = isinstance(decision.outcome, ACTION_PROPOSALS)
+        if action == (assessment.action_basis is ActionBasis.NONE):
+            raise ValueError("assessment action basis contradicts the selected outcome")
+        current = {o.observation_id: o for o in request.observations}
+        facts = set() if request.context.structured is None else {f.fact_id for f in request.context.structured.facts}
+        for item in assessment.entries:
+            item.scope.validate_against(request.state.snapshot)
+            inner, outer = item.scope, request.scope
+            if (
+                not set(inner.track_ids) <= set(outer.track_ids)
+                or inner.time_range.start_seconds < outer.time_range.start_seconds
+                or inner.time_range.end_seconds > outer.time_range.end_seconds
+                or outer.frequency_range is not None
+                and (
+                    inner.frequency_range is None
+                    or inner.frequency_range.low_hz < outer.frequency_range.low_hz
+                    or inner.frequency_range.high_hz > outer.frequency_range.high_hz
+                )
+            ):
+                raise ValueError("controller assessment lies outside the run scope")
+            if not set(item.evidence_ids) <= current.keys() or not set(item.context_fact_ids) <= facts:
+                raise ValueError("controller assessment cites unknown current evidence/context")
+            if not set(item.evidence_ids) <= set(decision.evidence_ids):
+                raise ValueError("decision must cite its assessment evidence")
+            if item.assessment_id in assessment.addressed_assessment_ids:
+                operation = decision.outcome.action.operation
+                target = operation.target_track_id if isinstance(operation, SetTrackDucking) else operation.track_id
+                if target not in inner.track_ids:
+                    raise ValueError("addressed assessment does not cover the action target")
+    if (
+        isinstance(request.criteria, ProblemFeedbackCriteria)
+        and isinstance(decision.outcome, ACTION_PROPOSALS)
+        and not isinstance(decision.outcome, ProposeVerificationAction)
+    ):
+        raise ValueError("problem-feedback mode requires an explicit verification proposal")
+    if isinstance(decision.outcome, ProposeVerificationAction):
+        if not isinstance(request.criteria, ProblemFeedbackCriteria) or request.state.daw is not None:
+            raise ValueError("verification proposals require an explicit offline problem-feedback contract")
+        targets = {t.condition_id: t for t in request.criteria.targets}
+        op = decision.outcome.action.operation
+        track = op.target_track_id if isinstance(op, SetTrackDucking) else op.track_id
+        cited = set(decision.evidence_ids)
+        for cid in decision.outcome.target_ids:
+            if cid not in targets or track not in targets[cid].selector.scope.track_ids:
+                raise ValueError("verification target is unknown or does not include the action target")
+            selector = targets[cid].selector
+            matches = [o for o in request.observations if o.metric == selector.metric and o.scope == selector.scope]
+            if (
+                len(matches) != 1
+                or matches[0].observation_id not in cited
+                or not isinstance(matches[0].result, MeasuredScalar)
+                or matches[0].result.unit != targets[cid].threshold.unit
+            ):
+                raise ValueError("verification proposal requires its exact available current target evidence")
     if isinstance(decision.outcome, ProposeExploratoryAction) and not isinstance(request.criteria, ExploratoryCriteria):
         raise ValueError("an exploratory proposal needs a run with exploratory criteria")
     if isinstance(decision.outcome, ProposeAction):
@@ -134,5 +200,9 @@ def validate_decision_references(
         by_id[observation_id].scope.validate_against(snapshot)
 
     if isinstance(decision.outcome, ACTION_PROPOSALS):
-        target = decision.outcome.action.operation.track_id
-        snapshot.require_known_tracks((target,), "proposed action target")
+        operation = decision.outcome.action.operation
+        if isinstance(operation, SetTrackDucking):  # ADR-074: the read-only control must be known as well
+            snapshot.require_known_tracks((operation.target_track_id,), "proposed action target")
+            snapshot.require_known_tracks((operation.control_track_id,), "proposed ducking control")
+        else:
+            snapshot.require_known_tracks((operation.track_id,), "proposed action target")

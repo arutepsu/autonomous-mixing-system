@@ -17,6 +17,7 @@ from autonomous_mixing.core.records.verification import (
     AbsoluteGuard,
     AssessmentMode,
     BaselineReference,
+    BoundProblemFeedbackCriteria,
     CheckResult,
     CheckStatus,
     ComparisonOperator,
@@ -29,7 +30,10 @@ from autonomous_mixing.core.records.verification import (
     Verdict,
     VerificationResult,
 )
-from autonomous_mixing.core.records.verification_assessment import VerificationAssessment
+from autonomous_mixing.core.records.verification_assessment import (
+    TargetedVerificationAssessment,
+    VerificationAssessment,
+)
 from autonomous_mixing.core.records.verification_evidence import (
     EvidenceUnavailable,
     MatchedEvidence,
@@ -88,7 +92,32 @@ def assess_verification(request: VerificationAssessment) -> VerificationResult:
         case AssessmentMode.ATTEMPT:
             guard_failed = any(by_id[g.condition_id] is CheckStatus.FAIL for g in criteria.guards)
             improvement_failed = any(by_id[i.condition_id] is CheckStatus.FAIL for i in criteria.improvements)
-            if guard_failed or (target_status is TargetStatus.UNMET and improvement_failed):
+            if isinstance(criteria, BoundProblemFeedbackCriteria):
+                if not isinstance(request, TargetedVerificationAssessment):
+                    raise ValueError("bound problem attempts require selected target evidence")
+                targets = {t.condition_id: t for t in criteria.targets}
+                bindings = {b.target_id: b for b in criteria.target_bindings}
+                obligations_failed = False
+                for cid in request.selected_target_ids:
+                    target = targets[cid]
+                    before = match_evidence(definitions[cid], request.before)
+                    if isinstance(before, EvidenceUnavailable):
+                        statuses.add(CheckStatus.UNAVAILABLE)
+                        continue
+                    was_met = _OPERATIONS[target.operator](before.observation.result.value, target.threshold.value)
+                    newly_met = by_id[cid] is CheckStatus.PASS and not was_met
+                    sufficient = all(by_id[i] is CheckStatus.PASS for i in bindings[cid].improvement_ids)
+                    if (
+                        not newly_met
+                        and not sufficient
+                        and all(by_id[i] is not CheckStatus.UNAVAILABLE for i in bindings[cid].improvement_ids)
+                    ):
+                        obligations_failed = True
+                improvement_failed = obligations_failed
+                reject = guard_failed or obligations_failed
+            else:
+                reject = guard_failed or (target_status is TargetStatus.UNMET and improvement_failed)
+            if reject:
                 verdict = Verdict.REJECTED
             elif CheckStatus.UNAVAILABLE in statuses:
                 verdict = Verdict.INCONCLUSIVE

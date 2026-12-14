@@ -68,12 +68,17 @@ def validate_rendered_candidate(plan: RenderPlan, response: RenderedCandidate) -
     for record in evidence.values():
         if record.processing_spec != plan.processing_spec:  # complete immutable value, not only its reference
             raise ValueError(f"evidence for {record.artifact_id} records a processing spec different from the plan's")
-    if set(evidence[target.artifact_id].verified_input_ids) != {plan.fixed_target_input.artifact_id}:
-        raise ValueError("target evidence must cite exactly the fixed target input")
+    target_inputs = {plan.fixed_target_input.artifact_id}
+    input_locations = {plan.fixed_target_input.location} | {stem.location for stem in plan.current_stems}
+    if plan.target_ducking is not None:
+        control = plan.target_ducking.control_input
+        target_inputs.add(control.artifact_id)
+        input_locations.add(control.location)
+    if set(evidence[target.artifact_id].verified_input_ids) != target_inputs:
+        raise ValueError("target evidence must cite exactly the fixed target input and any bound ducking control")
     non_target = {s.artifact_id for s in plan.current_stems if s.artifact_id != plan.target_current_artifact_id}
     if set(evidence[mix.artifact_id].verified_input_ids) != {target.artifact_id} | non_target:
         raise ValueError("mix evidence must cite exactly the new target stem and the current non-target stems")
 
-    input_locations = {plan.fixed_target_input.location} | {stem.location for stem in plan.current_stems}
     if target.location == mix.location or {target.location, mix.location} & input_locations:
         raise ValueError("output locations must differ from each other and from every input location (lexical check)")

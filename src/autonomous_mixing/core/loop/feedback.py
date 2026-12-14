@@ -11,6 +11,7 @@ from autonomous_mixing.core.ports.coordinator_runtime import IdentitySource
 from autonomous_mixing.core.ports.run_journal import RunJournal
 from autonomous_mixing.core.records.actions import Action, ExecutionStatus, RollbackStatus
 from autonomous_mixing.core.records.coordinator_progress import PreparedCorrection, RuntimeProgress, Stop
+from autonomous_mixing.core.records.decision import DecisionResponse
 from autonomous_mixing.core.records.feedback import (
     ActionFeedback,
     ActionFeedbackDisposition,
@@ -21,6 +22,7 @@ from autonomous_mixing.core.records.feedback import (
 )
 from autonomous_mixing.core.records.identifiers import AttemptId, DecisionCallId, DecisionId, Revision
 from autonomous_mixing.core.records.project import ProjectState
+from autonomous_mixing.core.records.run_trace import DispatchIntent, OperationKind, OperationObserved
 from autonomous_mixing.core.records.verification import VerificationResult
 from autonomous_mixing.core.records.verification_evidence import StateEvidence
 
@@ -39,6 +41,24 @@ def add_feedback(
     on_progress: Callable[[RuntimeProgress], None],
 ) -> tuple[RuntimeProgress, Stop | None]:
     selected_revision = before.revision if selected is ... else selected
+    # Match the durable call boundary, not just DecisionId: legacy scripted DAW continuations may reuse IDs.
+    intents = {
+        e.event_id
+        for e in progress.known
+        if isinstance(e.payload, DispatchIntent)
+        and e.payload.operation is OperationKind.DECIDE
+        and e.payload.request.usage.decision_calls == len(progress.history) + 1
+    }
+    assessments = [
+        e.payload.outcome.assessment
+        for e in progress.known
+        if isinstance(e.payload, OperationObserved)
+        and e.payload.intent_id in intents
+        and isinstance(e.payload.outcome, DecisionResponse)
+        and e.payload.outcome.decision.decision_id == decision_id
+    ]
+    if len(assessments) > 1:
+        raise ValueError("duplicate recorded decision response for feedback")
     entry = DecisionFeedback(
         call_id,
         len(progress.history) + 1,
@@ -50,6 +70,7 @@ def add_feedback(
         decision_id,
         progress.usage,
         outcome,
+        assessment=assessments[0] if assessments else None,
     )
     progress = replace(progress, history=progress.history + (entry,))
     on_progress(progress)

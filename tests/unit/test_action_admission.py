@@ -450,6 +450,7 @@ def test_rejection_codes_are_exactly_the_specified_set():
         "NO_EQ_PERMISSION",  # E2c
         "UNSUPPORTED_OPERATION",  # E2c
         "OUT_OF_BOUNDS",
+        "NO_DUCKING_PERMISSION",  # D1 step 2, ADR-074
     }
 
 

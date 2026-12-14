@@ -13,6 +13,7 @@ from typing import Any
 
 from autonomous_mixing.core.records.actions import Action, ExecutionStatus, RollbackStatus
 from autonomous_mixing.core.records.budgets import BudgetUsage
+from autonomous_mixing.core.records.controller_assessment import ControllerAssessmentSet
 from autonomous_mixing.core.records.identifiers import (
     AttemptId,
     DecisionCallId,
@@ -336,8 +337,15 @@ class DecisionFeedback:
     decision_id: DecisionId | None
     usage: BudgetUsage
     outcome: FeedbackOutcome
+    assessment: ControllerAssessmentSet | None = None
 
     def __post_init__(self) -> None:
+        if self.assessment is not None:
+            require_instance(self.assessment, ControllerAssessmentSet, "feedback assessment")
+            if (self.assessment.project_id, self.assessment.revision) != (self.project_id, self.before_revision):
+                raise ValueError("feedback assessment belongs to another state")
+            if self.decision_id is None:
+                raise ValueError("unparsed feedback cannot contain a controller assessment")
         require_instance(self.call_id, DecisionCallId, "DecisionFeedback.call_id")
         require_count(self.sequence, "DecisionFeedback.sequence", minimum=1)
         require_instance(self.run_id, RunId, "DecisionFeedback.run_id")

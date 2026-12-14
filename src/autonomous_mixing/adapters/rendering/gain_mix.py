@@ -33,6 +33,7 @@ from autonomous_mixing.adapters.audio_io.integrity import (
 )
 from autonomous_mixing.adapters.audio_io.locations import LocationResolutionError, ResolvedArtifactLocation
 from autonomous_mixing.adapters.rendering.dsp import apply_absolute_gain, apply_bell_eq, sum_stems
+from autonomous_mixing.adapters.rendering.ducking import duck_band
 from autonomous_mixing.adapters.rendering.wav_output import WavOutputError, WrittenWav, write_wav_output
 from autonomous_mixing.adapters.rendering.workspaces import AllocatedWorkspace
 from autonomous_mixing.core.records.actions import ExecutionIssue, ExecutionStatus
@@ -49,6 +50,8 @@ from autonomous_mixing.core.records.rendering import (
 # Fixed identity of this implementation; increase the version whenever numerical or file behaviour changes.
 GAIN_MIX_PROCESSOR = VersionRef("autonomous_mixing.gain_mix_processor", "1")
 GAIN_EQ_MIX_PROCESSOR = VersionRef("autonomous_mixing.gain_eq_mix_processor", "1")
+# ADR-074 (Proposed), D1 step 3: fixed input -> bell (if any) -> kick-controlled band ducking -> gain.
+GAIN_EQ_DUCKING_MIX_PROCESSOR = VersionRef("autonomous_mixing.gain_eq_ducking_mix_processor", "1")
 # One fresh workspace per execution makes fixed names unique; they satisfy the writer's filename rule.
 TARGET_FILENAME = "target.wav"
 MIX_FILENAME = "mix.wav"
@@ -109,11 +112,12 @@ class GainMixProcessor:
         return self._limits
 
     def process(self, plan: RenderPlan) -> RenderOutcome:
-        fixed_location, stem_locations = self._bind(plan)
+        fixed_location, stem_locations, control_location = self._bind(plan)
         try:
             fixed = self._verify(fixed_location)
             others = {track: self._verify(location) for track, location in stem_locations.items()}
-            target_samples, mix_samples = _render(plan, fixed, others)
+            control = None if control_location is None else self._verify(control_location)
+            target_samples, mix_samples = _render(plan, fixed, others, control)
             target_written = self._write(plan, TARGET_FILENAME, target_samples, retained=None)
             mix_written = self._write(plan, MIX_FILENAME, mix_samples, retained=target_written.path)
         except _Failed as failure:
@@ -122,7 +126,9 @@ class GainMixProcessor:
 
     # --- steps -------------------------------------------------------------------------------------
 
-    def _bind(self, plan: RenderPlan) -> tuple[ResolvedArtifactLocation, dict[Any, ResolvedArtifactLocation]]:
+    def _bind(
+        self, plan: RenderPlan
+    ) -> tuple[ResolvedArtifactLocation, dict[Any, ResolvedArtifactLocation], ResolvedArtifactLocation | None]:
         """Wiring checks without file access; returns the input locations to verify, in recipe order."""
         if not isinstance(plan, RenderPlan):
             raise ValueError(f"plan must be a RenderPlan, got {type(plan).__name__}")
@@ -133,6 +139,7 @@ class GainMixProcessor:
         if (snapshot.project_id, snapshot.revision) != (plan.project_id, plan.before_revision):
             raise ValueError("bound workspace state is not the plan's project and before revision")
         _require_eq_support(plan, request.state)
+        _require_fixed_control(plan, request.state)
         _require_compatible(plan)
         _require_distinct_output_locations(plan, request.workspace.directory_token)
 
@@ -154,7 +161,8 @@ class GainMixProcessor:
             for stem in plan.current_stems
             if stem.artifact_id != plan.target_current_artifact_id
         }
-        return fixed, others
+        control = None if plan.target_ducking is None else lookup(plan.target_ducking.control_input)
+        return fixed, others, control
 
     def _verify(self, location: ResolvedArtifactLocation) -> CheckedAudio:
         try:
@@ -193,6 +201,18 @@ def _require_eq_support(plan, state) -> None:
         raise ValueError("bell centre frequency must be below Nyquist")
 
 
+def _require_fixed_control(plan, state) -> None:
+    """ADR-074: the ducking control is exactly the bound state's fixed input baseline of the control track."""
+    if plan.target_ducking is None:
+        return
+    control = plan.target_ducking.control_input
+    baseline = next(
+        (g.input_artifact for g in state.processing.track_gains if (g.track_id,) == control.source_track_ids), None
+    )
+    if baseline != control:
+        raise ValueError("ducking control must be the control track's fixed input baseline of the bound state")
+
+
 def _require_compatible(plan: RenderPlan) -> None:
     """Preflight guarantees this; a plan built without it is a wiring error, not a processing failure."""
     fixed = plan.fixed_target_input
@@ -219,6 +239,8 @@ def _require_distinct_output_locations(plan: RenderPlan, token: str) -> None:
     is a conservative supported-layout restriction, not root-aware location identity.
     """
     inputs = {plan.fixed_target_input.location} | {stem.location for stem in plan.current_stems}
+    if plan.target_ducking is not None:
+        inputs.add(plan.target_ducking.control_input.location)
     for filename in (TARGET_FILENAME, MIX_FILENAME):
         location = _output_location(token, filename)
         if location in inputs:
@@ -228,7 +250,9 @@ def _require_distinct_output_locations(plan: RenderPlan, token: str) -> None:
             )
 
 
-def _render(plan: RenderPlan, fixed: CheckedAudio, others: dict[Any, CheckedAudio]) -> tuple[np.ndarray, np.ndarray]:
+def _render(
+    plan: RenderPlan, fixed: CheckedAudio, others: dict[Any, CheckedAudio], control: CheckedAudio | None = None
+) -> tuple[np.ndarray, np.ndarray]:
     try:
         samples = fixed.samples
         if plan.target_eq is not None:
@@ -240,6 +264,20 @@ def _render(plan: RenderPlan, fixed: CheckedAudio, others: dict[Any, CheckedAudi
                 q=setting.q,
                 sample_rate_hz=plan.render_spec.sample_rate_hz,
             )
+        if plan.target_ducking is not None:
+            ducking, profile = plan.target_ducking, plan.target_ducking.profile
+            samples = duck_band(
+                control.samples,
+                samples,
+                sample_rate_hz=plan.render_spec.sample_rate_hz,
+                centre_frequency_hz=profile.centre_frequency_hz,
+                q=profile.q,
+                depth_db=ducking.depth_db,
+                threshold_dbfs=profile.threshold_dbfs,
+                detector_window_s=profile.detector_window_s,
+                attack_s=profile.attack_s,
+                release_s=profile.release_s,
+            ).output
         target = apply_absolute_gain(samples, plan.requested_gain_db)
         stems = tuple(
             target if track == plan.target_track_id else others[track].samples for track in plan.recipe.track_ids
@@ -282,7 +320,13 @@ def _candidate(
             input_hashes_verified=True,
             finite_samples=True,  # verifier, kernels and writer all reject non-finite samples
             peak_linear=float(np.max(np.abs(samples))),
-            processor=GAIN_EQ_MIX_PROCESSOR if plan.target_eq is not None else GAIN_MIX_PROCESSOR,
+            processor=(
+                GAIN_EQ_DUCKING_MIX_PROCESSOR
+                if plan.target_ducking is not None
+                else GAIN_EQ_MIX_PROCESSOR
+                if plan.target_eq is not None
+                else GAIN_MIX_PROCESSOR
+            ),
             processing_spec=plan.processing_spec,
         )
 
@@ -296,7 +340,13 @@ def _candidate(
         target_artifact,
         mix_artifact,
         (
-            evidence(target_artifact.artifact_id, (fixed.artifact_id,), target[0]),
+            evidence(
+                target_artifact.artifact_id,
+                (fixed.artifact_id,)
+                if plan.target_ducking is None
+                else (fixed.artifact_id, plan.target_ducking.control_input.artifact_id),
+                target[0],
+            ),
             evidence(mix_artifact.artifact_id, (target_artifact.artifact_id, *non_target), mix[0]),
         ),
     )

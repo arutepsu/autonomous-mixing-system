@@ -38,6 +38,7 @@ from autonomous_mixing.core.records.decision import (
     ProposeAction,
     ProposeExploratoryAction,
     ProposeObjectiveAction,
+    ProposeVerificationAction,
     Situation,
 )
 from autonomous_mixing.core.records.diagnosis import (
@@ -405,7 +406,14 @@ def test_other_abstention_reasons_still_allow_empty_or_nonempty_requests(reason)
 def test_decision_outcome_union_adds_no_change():
     hint = typing.get_type_hints(Decision)["outcome"]
     # ADR-046 adds ProposeObjectiveAction; ADR-052 adds ProposeExploratoryAction
-    assert typing.get_args(hint) == (ProposeAction, ProposeObjectiveAction, ProposeExploratoryAction, NoChange, Abstain)
+    assert typing.get_args(hint) == (
+        ProposeAction,
+        ProposeObjectiveAction,
+        ProposeExploratoryAction,
+        ProposeVerificationAction,
+        NoChange,
+        Abstain,
+    )
 
 
 @pytest.mark.parametrize("evidence", [(), ("o-mix",)])

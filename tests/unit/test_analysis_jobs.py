@@ -96,8 +96,17 @@ def _observation(oid, metric=METRIC, scope=SCOPE, result=None, sources=("mix",))
 
 def test_analysis_request_has_exactly_five_required_fields_and_keeps_its_objects():
     fields = dataclasses.fields(AnalysisRequest)
-    assert [f.name for f in fields] == ["state", "scope", "specification", "definitions", "root_bindings"]
-    assert all(f.default is dataclasses.MISSING and f.default_factory is dataclasses.MISSING for f in fields)
+    # Approved WP2: the original five required fields plus one explicit optional processing dependency declaration.
+    assert [f.name for f in fields] == [
+        "state",
+        "scope",
+        "specification",
+        "definitions",
+        "root_bindings",
+        "processing_controls",
+    ]
+    assert all(f.default is dataclasses.MISSING and f.default_factory is dataclasses.MISSING for f in fields[:5])
+    assert fields[5].default == () and fields[5].default_factory is dataclasses.MISSING
     definitions, bindings = (CRITERION,), _roots(CURRENT)
     request = _request(definitions, bindings)
     assert request.definitions is definitions and request.root_bindings is bindings

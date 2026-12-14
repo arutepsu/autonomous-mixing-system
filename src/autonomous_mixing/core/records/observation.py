@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from autonomous_mixing.core.records.artifacts import AudioArtifact
+from autonomous_mixing.core.records.ducking import ProcessingControlEvidence
 from autonomous_mixing.core.records.identifiers import ArtifactId, ObservationId, TrackId, VersionRef
 from autonomous_mixing.core.records.invariants import (
     require_count,
@@ -126,6 +127,7 @@ class Observation:
     analysis_spec: VersionRef
     analyzer: VersionRef
     created_at: datetime
+    processing_control: ProcessingControlEvidence | None = None
 
     def __post_init__(self) -> None:
         require_instance(self.observation_id, ObservationId, "Observation.observation_id")
@@ -136,6 +138,8 @@ class Observation:
         require_instance(self.analysis_spec, VersionRef, "Observation.analysis_spec")
         require_instance(self.analyzer, VersionRef, "Observation.analyzer")
         require_utc(self.created_at, "Observation.created_at")
+        if self.processing_control is not None:
+            require_instance(self.processing_control, ProcessingControlEvidence, "processing-control evidence")
 
 
 def validate_observation_sources(
@@ -143,6 +147,8 @@ def validate_observation_sources(
     artifacts: Iterable[AudioArtifact],
     checkpoint: ArtifactCheckpoint,
     snapshot: ProjectSnapshot,
+    *,
+    processing_inputs: tuple[AudioArtifact, ...] = (),
 ) -> None:
     """Check that an observation's sources belong to the observed state and cover its scope.
 
@@ -154,6 +160,12 @@ def validate_observation_sources(
     offset adjustment or signal-alignment inference is made. Unreferenced artifacts are ignored.
     """
     checkpoint.validate_against(snapshot)
+    if observation.processing_control is not None:
+        dependency = observation.processing_control
+        if dependency.observed_revision != snapshot.revision or dependency.control_input not in processing_inputs:
+            raise ValueError("processing-control evidence is stale or not a bound fixed processing input")
+        if dependency.control_input.project_id != snapshot.project_id:
+            raise ValueError("processing control belongs to another project")
     by_id: dict[ArtifactId, AudioArtifact] = {}
     for artifact in artifacts:
         require_instance(artifact, AudioArtifact, "artifact")

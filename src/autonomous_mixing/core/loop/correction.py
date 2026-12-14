@@ -37,8 +37,11 @@ from autonomous_mixing.core.records.integrity import ArtifactRootBinding, StateI
 from autonomous_mixing.core.records.rendering import RenderedCandidate, RenderFailure, RenderPlan
 from autonomous_mixing.core.records.run_trace import OperationKind
 from autonomous_mixing.core.records.termination import TerminationReason
-from autonomous_mixing.core.records.verification import AssessmentMode
-from autonomous_mixing.core.records.verification_assessment import VerificationAssessment
+from autonomous_mixing.core.records.verification import AssessmentMode, BoundProblemFeedbackCriteria
+from autonomous_mixing.core.records.verification_assessment import (
+    TargetedVerificationAssessment,
+    VerificationAssessment,
+)
 from autonomous_mixing.core.records.verification_routing import VerificationRoute
 from autonomous_mixing.core.verification.assessment import assess_verification
 
@@ -332,12 +335,16 @@ def verify_candidate(
         evidence_for(progress, progress.request.initial_state),
     )
     try:
-        assessment = VerificationAssessment(
+        bound = isinstance(progress.request.configuration.criteria, BoundProblemFeedbackCriteria)
+        assessment_type = TargetedVerificationAssessment if bound else VerificationAssessment
+        selected = (ctx.decision.outcome.target_ids,) if bound else ()
+        assessment = assessment_type(
             result_id,
             AssessmentMode.ATTEMPT,
             progress.request.configuration.criteria,
             progress.request.measurements,
             *bundles,
+            *selected,
         )
     except ValueError as error:
         original = (TerminationReason.RUNTIME_CONTRACT_FAILED, f"candidate evidence is inconsistent: {error}")

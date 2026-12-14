@@ -232,6 +232,7 @@ def test_records_are_immutable_and_have_no_duplicate_identity_fields():
         "audio",
         "daw",
         "equalization",
+        "ducking",  # D1 step 1, ADR-074
     }
     assert state.daw is None
 
@@ -374,7 +375,15 @@ def test_derived_state_is_only_a_candidate_record():
     previous = _state()
     candidate = _derive(previous, *_render_step(previous, -3.0, 2))
     assert isinstance(candidate, ProjectState)
-    assert {f.name for f in dataclasses.fields(candidate)} == {"snapshot", "processing", "audio", "daw", "equalization"}
+    assert {f.name for f in dataclasses.fields(candidate)} == {
+        "snapshot",
+        "processing",
+        "audio",
+        "daw",
+        "equalization",
+        "ducking",  # D1 step 1, ADR-074
+    }
+    assert candidate.ducking is None  # a gain action on a state without ducking creates none
     assert candidate.daw is None  # the offline derivation never creates DAW parameter state
     assert candidate.equalization is None  # no EQ derivation before bounded-EQ plan E2c
 

@@ -19,9 +19,10 @@ from autonomous_mixing.core.records.admission import (
     RejectedAction,
 )
 from autonomous_mixing.core.records.artifacts import ArtifactKind, AudioArtifact
+from autonomous_mixing.core.records.ducking import SetTrackDucking
 from autonomous_mixing.core.records.equalization import SetTrackBellEq
 from autonomous_mixing.core.records.invariants import require_instance
-from autonomous_mixing.core.records.rendering import RenderPlan
+from autonomous_mixing.core.records.rendering import RenderDucking, RenderPlan
 
 
 def _dimensions(artifact: AudioArtifact) -> tuple[int, int, int, float]:
@@ -55,15 +56,19 @@ def preflight_execution(request: ExecutionRequest) -> PreflightResult:
             admission,
         )
     action = admission.action
-    target = action.operation.track_id
     state = request.decision_request.state
+    # 1b. ADR-074: requested or retained ducking needs the declared rule (retained slots were rendered under it)
+    if isinstance(action.operation, SetTrackDucking) or state.ducking is not None:
+        if request.processing_spec.ducking_rule is None:
+            return reject(PreflightCode.UNSUPPORTED_DUCKING_STATE, "ducking requires the configured ducking rule")
+    operation = action.operation
+    target = operation.target_track_id if isinstance(operation, SetTrackDucking) else operation.track_id
     audio = state.audio
 
     # 1a. the offline renderer never executes a DAW-controlled state (ADR-035)
     if state.daw is not None:
         return reject(PreflightCode.DAW_CONTROLLED_STATE, "the state holds DAW parameter state; use the DAW path")
 
-    operation = action.operation
     settings = () if state.equalization is None else tuple(t.setting for t in state.equalization.tracks)
     if (settings or isinstance(operation, SetTrackBellEq)) and request.processing_spec.eq_rule is None:
         return reject(PreflightCode.UNSUPPORTED_EQ_STATE, "EQ requires the configured bell rendering rule")
@@ -136,6 +141,37 @@ def preflight_execution(request: ExecutionRequest) -> PreflightResult:
         return reject(PreflightCode.MISSING_GAIN_STATE, f"track {target} has no explicit gain state")
     fixed_input = target_gain.input_artifact
 
+    # 6b. ADR-074: the target's ducking after this action (requested, or its retained slot), with the profile of the
+    # policy permission for exactly that pair and the control track's fixed input; never guessed or defaulted.
+    slot = (
+        operation.setting
+        if isinstance(operation, SetTrackDucking)
+        else next((t.setting for t in state.ducking.tracks if t.target_track_id == target), None)
+        if state.ducking is not None
+        else None
+    )
+    target_ducking = None
+    if slot is not None:
+        permission = next((p for p in request.policy.ducking_permissions if p.target_track_id == target), None)
+        if permission is None or permission.control_track_id != slot.control_track_id:
+            return reject(
+                PreflightCode.UNSUPPORTED_DUCKING_STATE,
+                f"no policy permission binds a ducking profile to track {target} controlled by {slot.control_track_id}",
+            )
+        control_gain = next((g for g in state.processing.track_gains if g.track_id == slot.control_track_id), None)
+        if control_gain is None:
+            return reject(
+                PreflightCode.MISSING_GAIN_STATE,
+                f"ducking control {slot.control_track_id} has no explicit gain state (no fixed input)",
+            )
+        if permission.profile.centre_frequency_hz >= request.render_spec.sample_rate_hz / 2:
+            return reject(PreflightCode.UNSUPPORTED_PARAMETER, "ducking band centre frequency must be below Nyquist")
+        if _dimensions(control_gain.input_artifact) != _dimensions(fixed_input):
+            return reject(
+                PreflightCode.INCOMPATIBLE_AUDIO, "the ducking control's fixed input differs from the target's geometry"
+            )
+        target_ducking = RenderDucking(permission.profile, control_gain.input_artifact, slot.depth_db)
+
     # 7. identical metadata dimensions (not proof of sample alignment)
     involved = (*current_stems, fixed_input, mix)
     if len({_dimensions(artifact) for artifact in involved}) != 1:
@@ -188,5 +224,6 @@ def preflight_execution(request: ExecutionRequest) -> PreflightResult:
                 if state.equalization is not None
                 else None
             ),
+            target_ducking=target_ducking,
         )
     )

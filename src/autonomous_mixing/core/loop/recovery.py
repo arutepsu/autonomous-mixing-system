@@ -42,7 +42,11 @@ from autonomous_mixing.core.records.reconciliation import ReconciliationOutcome
 from autonomous_mixing.core.records.run import AttemptDisposition, CorrectionAttempt
 from autonomous_mixing.core.records.run_trace import OperationKind
 from autonomous_mixing.core.records.termination import TerminationReason
-from autonomous_mixing.core.records.verification import ExploratoryFeedbackCriteria, VerificationResult
+from autonomous_mixing.core.records.verification import (
+    ExploratoryFeedbackCriteria,
+    ProblemFeedbackCriteria,
+    VerificationResult,
+)
 from autonomous_mixing.core.records.verification_evidence import StateEvidence
 from autonomous_mixing.core.records.verification_routing import VerificationRoute
 
@@ -197,6 +201,8 @@ def restore_after_rejection(
             (
                 TerminationReason.EXPLORATORY_CANDIDATE_REJECTED
                 if isinstance(progress.request.configuration.criteria, ExploratoryFeedbackCriteria)
+                else TerminationReason.NO_JUSTIFIED_ACTION
+                if isinstance(progress.request.configuration.criteria, ProblemFeedbackCriteria)
                 else TerminationReason.RESTORATION_FAILED
             ),
             "candidate rejected by verification",
@@ -216,6 +222,11 @@ def restore_after_rejection(
             identities=identities,
             journal=journal,
             on_progress=on_progress,
+        )
+    if not stop and isinstance(progress.request.configuration.criteria, ProblemFeedbackCriteria):
+        stop = (
+            TerminationReason.NO_JUSTIFIED_ACTION,
+            "candidate failed its declared problem-verification checks; last accepted state restored; no retry",
         )
     if not stop and isinstance(progress.request.configuration.criteria, ExploratoryFeedbackCriteria):
         stop = (

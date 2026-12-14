@@ -14,6 +14,7 @@ import pytest
 from autonomous_mixing.core.records.actions import Action, ExecutionStatus, RollbackStatus, SetTrackGain
 from autonomous_mixing.core.records.artifacts import ArtifactKind, AudioArtifact
 from autonomous_mixing.core.records.budgets import BudgetUsage
+from autonomous_mixing.core.records.controller_assessment import ControllerAssessmentSet
 from autonomous_mixing.core.records.feedback import (
     AbstentionFeedback,
     ActionFeedback,
@@ -255,11 +256,18 @@ def test_feedback_outcome_union_members_are_exact():
     ],
 )
 def test_record_fields_are_exact_and_required(record, fields):
-    assert [(f.name, f.type) for f in dataclasses.fields(record)] == fields
-    assert all(
-        f.default is dataclasses.MISSING and f.default_factory is dataclasses.MISSING
-        for f in dataclasses.fields(record)
-    )
+    actual = dataclasses.fields(record)
+    if record is DecisionFeedback:
+        # 2026-12-14: the approved assessment is optional; the original ten fields stay required.
+        assert (actual[-1].name, actual[-1].type, actual[-1].default) == (
+            "assessment",
+            ControllerAssessmentSet | None,
+            None,
+        )
+        assert actual[-1].default_factory is dataclasses.MISSING
+        actual = actual[:-1]
+    assert [(f.name, f.type) for f in actual] == fields
+    assert all(f.default is dataclasses.MISSING and f.default_factory is dataclasses.MISSING for f in actual)
 
 
 @pytest.mark.parametrize(

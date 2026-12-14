@@ -46,3 +46,8 @@ House/techno, trap/phonk/wave, and drum & bass; genre comparisons are explorator
 - Which published perceptual masking or multitrack-interaction methodology is feasible?
 - How will defect labels and acceptance criteria be established independently?
 - What is the smallest effective benchmark given creation/annotation time?
+
+
+## Scope clarification — owner decision, 14 December 2026
+
+The authoritative nine-slide plural-title proposal and current owner mandate retain all three problem families and FL Studio as the prototype DAW. Earlier P1-only contingency/optional-DAW wording above is retained as history and must not silently reduce the current research scope. The DAW-independent core, one existing coordinator and controller ports remain. The title does not prescribe a multi-agent architecture. See the approved WP0–WP5 mapping in the existing `2026-12-14-context-and-rule-controller-implementation.md` and the targeted P1/HT04/P2/P3 findings, `2026-12-14-targeted-research-gap-findings.md`. Scope retained does not mean all family-specific methods or native operations are implemented or scientifically qualified.

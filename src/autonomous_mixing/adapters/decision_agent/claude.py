@@ -11,6 +11,7 @@ import json
 
 from autonomous_mixing.adapters.decision_agent.config import ClaudeConfig
 from autonomous_mixing.adapters.decision_agent.equalization import EqInterfaceContext
+from autonomous_mixing.adapters.decision_agent.objective_calculation import ObjectiveCalculationContext
 from autonomous_mixing.adapters.decision_agent.prompt import (
     ClaudeRequestTooLarge,
     build_claude_request,
@@ -148,14 +149,22 @@ class ClaudeDecisionMaker:
         clock: RunClock,
         coverage=None,
         eq_context=None,
+        objective_context=None,
+        dynamics_context=None,
     ):
         """``coverage`` is the run's frozen diagnosis policy context (ADR-048); without it a situation holding rows of
-        that rule is refused while the request is built, before any provider call."""
+        that rule is refused while the request is built, before any provider call. ``objective_context`` (C2b,
+        ADR-068) is the owned objective run's frozen context: every fresh request, completed-exchange comparison and
+        response parse is projected with it, so a selected report is calculated anew and never resent or trusted."""
         if not isinstance(config, ClaudeConfig) or transport.config != config:
             raise ValueError("transport and decision maker configuration must agree")
         if eq_context is not None and not isinstance(eq_context, EqInterfaceContext):
             raise ValueError("EQ context must be a frozen EqInterfaceContext")
+        if objective_context is not None and type(objective_context) is not ObjectiveCalculationContext:
+            raise ValueError("objective calculation context must be a frozen ObjectiveCalculationContext")
         self.eq_context = eq_context
+        self.dynamics_context = dynamics_context
+        self.objective_context = objective_context
         self.config, self.transport, self.audit = config, transport, audit
         self.identities, self.clock, self.coverage = identities, clock, coverage
 
@@ -171,7 +180,7 @@ class ClaudeDecisionMaker:
             if record.request.call != call:
                 return _failure("audit answered another call")
             versions = (record.request.prompt, record.request.response_schema)
-            expected_versions = interface_versions(self.eq_context)
+            expected_versions = interface_versions(self.eq_context, self.dynamics_context)
             if versions != expected_versions:
                 # A stored exchange stays readable under its own labels; it is never replayed or revalidated here.
                 raise ValueError(
@@ -187,6 +196,8 @@ class ClaudeDecisionMaker:
                 objectives=objectives,
                 coverage=self.coverage,
                 eq_context=self.eq_context,
+                objective_context=self.objective_context,
+                dynamics_context=self.dynamics_context,
             )
             if expected != record.request:
                 raise ValueError("decision call conflict: situation or configuration changed")
@@ -209,6 +220,8 @@ class ClaudeDecisionMaker:
                 objectives=objectives,
                 coverage=self.coverage,
                 eq_context=self.eq_context,
+                objective_context=self.objective_context,
+                dynamics_context=self.dynamics_context,
             )
         except (DecisionPacketTooLarge, ClaudeRequestTooLarge) as error:
             # Construction failures are local input/size failures; no provider request occurred.
@@ -254,6 +267,8 @@ class ClaudeDecisionMaker:
                 objectives=objectives,
                 coverage=self.coverage,
                 eq_context=self.eq_context,
+                objective_context=self.objective_context,
+                dynamics_context=self.dynamics_context,
             )
         if isinstance(outcome, Success):
             kind, decision, failure = ExchangeCompletion.VALID_DECISION, outcome.value.decision, None

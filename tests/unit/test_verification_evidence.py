@@ -403,7 +403,10 @@ def test_a_scope_band_above_the_source_nyquist_is_invalid():
 
 
 def test_only_value_errors_from_source_validation_become_invalid_source(monkeypatch):
-    def rejecting(*args):
+    def rejecting(*args, processing_inputs=()):
+        assert processing_inputs == tuple(
+            g.input_artifact for g in _evidence(_observation()).state.processing.track_gains
+        )
         raise ValueError("injected source rejection")
 
     monkeypatch.setattr(evidence_module, "validate_observation_sources", rejecting)
@@ -412,7 +415,7 @@ def test_only_value_errors_from_source_validation_become_invalid_source(monkeypa
 
     error = RuntimeError("validator bug")
 
-    def broken(*args):
+    def broken(*args, processing_inputs=()):
         raise error
 
     monkeypatch.setattr(evidence_module, "validate_observation_sources", broken)

@@ -29,7 +29,8 @@ RECORDS_DIR = CORE_DIR / "records"
 # Migration plan, section 3: each records module may import only the records modules listed for it.
 ALLOWED_RECORD_IMPORTS = {
     "objective_calculation": {"identifiers", "invariants", "observation", "verification"},  # C1, 2026-12-10
-    "provider_run": {"decision_exchange", "identifiers", "invariants", "masking_diagnosis"},
+    # C2b (2026-12-11): the stored calculator selection is checked against the C1 algorithm identity.
+    "provider_run": {"decision_exchange", "identifiers", "invariants", "masking_diagnosis", "objective_calculation"},
     "decision_evidence": {"decision", "decision_exchange", "invariants", "results"},
     "masking_diagnosis": {"identifiers", "invariants", "masking_measurement", "verification_evidence"},
     "daw_binding": {"identifiers", "invariants"},  # coordinator-integration Increment 1 (ADR-035)
@@ -37,6 +38,7 @@ ALLOWED_RECORD_IMPORTS = {
     "daw_control": {"identifiers", "invariants", "daw", "daw_binding", "admission"},  # DAW control contract, 2026-11-18
     "daw_recovery": {"identifiers", "invariants", "daw_binding", "daw_control", "budgets"},  # recovery plan, 2026-11-18
     "daw_rollback": {"actions", "identifiers", "invariants", "project"},  # coordinator Increment 4 (ADR-038)
+    "daw_plugin": {"identifiers", "invariants", "daw_control"},  # P1 single plugin slot state (ADR-072), 2026-12-11
     "run_restart": {  # Increment 5 (ADR-039)
         "acceptance",
         "daw_binding",
@@ -75,6 +77,7 @@ ALLOWED_RECORD_IMPORTS = {
     },
     "coordinator_progress": {
         "equalization",  # E2c: verify the complete target operation
+        "ducking",  # D1 step 3, ADR-074: verify the target's ducking slot
         "daw_correction",  # ADR-035: the DAW correction plan
         "verification_evidence",
         "identifiers",
@@ -109,12 +112,13 @@ ALLOWED_RECORD_IMPORTS = {
     "identifiers": {"invariants"},
     "invariants": set(),
     "artifacts": {"identifiers", "invariants"},
-    "project": {"identifiers", "invariants", "artifacts", "daw_binding", "equalization"},
+    "project": {"identifiers", "invariants", "artifacts", "daw_binding", "equalization", "ducking"},
     "equalization": {"identifiers", "invariants"},  # bounded-EQ plan E2b
+    "ducking": {"identifiers", "invariants"},  # D1 step 1, ADR-074 (Proposed)
     "mix": {"identifiers", "invariants"},
     "context": {"identifiers", "invariants", "project"},
     "observation": {"identifiers", "invariants", "artifacts", "project"},
-    "actions": {"identifiers", "invariants", "artifacts", "project", "daw_binding", "equalization"},
+    "actions": {"identifiers", "invariants", "artifacts", "project", "daw_binding", "equalization", "ducking"},
     "budgets": {"identifiers", "invariants"},
     "results": {"identifiers", "invariants"},
     # R3 decision packet and exchange audit, 2026-11-22.
@@ -145,7 +149,7 @@ ALLOWED_RECORD_IMPORTS = {
         "project",
         "verification_evidence",
     },
-    "capabilities": {"identifiers", "invariants", "observation", "equalization"},
+    "capabilities": {"identifiers", "invariants", "observation", "equalization", "ducking"},
     "feedback": {
         "identifiers",
         "invariants",
@@ -187,12 +191,23 @@ ALLOWED_RECORD_IMPORTS = {
         "analysis",
         "verification_evidence",
     },
-    "rendering": {"identifiers", "invariants", "actions", "artifacts", "equalization", "mix", "observation", "project"},
+    "rendering": {
+        "identifiers",
+        "invariants",
+        "actions",
+        "artifacts",
+        "ducking",  # D1 step 3, ADR-074
+        "equalization",
+        "mix",
+        "observation",
+        "project",
+    },
     "admission": {
         "identifiers",
         "invariants",
         "actions",
         "decision",
+        "ducking",
         "equalization",
         "mix",
         "observation",
@@ -254,6 +269,24 @@ ALLOWED_RECORD_IMPORTS = {
 }
 
 # G9: the complete public inventory, owner module -> public names (type aliases included).
+# Approved WP1-WP3, 2026-12-14: concrete typed context/assessment dependencies.
+ALLOWED_RECORD_IMPORTS.update(
+    {
+        "musical_context": {"identifiers", "invariants", "observation"},
+        "controller_assessment": {"diagnosis", "identifiers", "invariants", "observation"},
+    }
+)
+for _owner, _dependency in (
+    ("analysis", "ducking"),
+    ("context", "musical_context"),
+    ("coordinator_runtime", "verification"),  # problem mode explicitly refuses native DAW ownership
+    ("decision", "controller_assessment"),
+    ("feedback", "controller_assessment"),
+    ("observation", "ducking"),
+    ("ducking", "artifacts"),
+):
+    ALLOWED_RECORD_IMPORTS[_owner].add(_dependency)
+
 INVENTORY = {
     "objective_calculation": (
         "OBJECTIVE_GAIN_ALGORITHM",
@@ -317,6 +350,21 @@ INVENTORY = {
         "DawWriteOffTarget",
         "DawWriteUncertain",
         "DawApplyOutcome",
+    ),
+    "daw_plugin": (  # P1 single plugin slot state (ADR-072), 2026-12-11
+        "PluginSlotState",
+        "DawPluginSlotProfile",
+        "DawPluginInspectRequest",
+        "DawPluginInspection",
+        "DawPluginApplyRequest",
+        "DawPluginRestoreRequest",
+        "DawPluginRefusalCode",
+        "DawPluginUncertainReason",
+        "DawPluginWriteRefused",
+        "DawPluginWriteConfirmed",
+        "DawPluginWriteOffTarget",
+        "DawPluginWriteUncertain",
+        "DawPluginApplyOutcome",
     ),
     "daw_export": (  # export handoff plan, 2026-11-18 (revision 3)
         "DAW_EXPORT_REQUEST_FILE",
@@ -465,6 +513,7 @@ INVENTORY = {
         "SampleEncoding",
         "ProcessingSpec",
         "EqRule",  # bounded-EQ plan E2b
+        "DuckingRule",  # D1 step 1, ADR-074
     ),
     "equalization": (  # bounded-EQ plan E2b
         "SetTrackBellEq",
@@ -474,6 +523,17 @@ INVENTORY = {
         "BellEqBounds",
         "TrackEqPermission",
         "AvailableTrackEq",
+    ),
+    "ducking": (  # D1 step 1, ADR-074 (Proposed)
+        "DuckingDetector",
+        "DuckingProfile",
+        "SetTrackDucking",
+        "DuckingSetting",
+        "TrackDuckingState",
+        "ProjectDuckingState",
+        "DuckingDepthBounds",
+        "TrackDuckingPermission",
+        "AvailableTrackDucking",
     ),
     "context": ("AssertionSource", "TrackRole", "ContextPreference", "MusicalContext"),
     "observation": (
@@ -548,6 +608,7 @@ INVENTORY = {
         "ProposeAction",
         "ProposeObjectiveAction",  # ADR-046
         "ProposeExploratoryAction",  # ADR-052
+        "ProposeVerificationAction",  # 2026-12-14: explicit public-task proposal, no diagnosis implied
         "ACTION_PROPOSALS",  # ADR-046
         "NoChange",  # increment 2E
         "AbstentionReason",
@@ -657,6 +718,9 @@ INVENTORY = {
         "AcceptanceCriteria",
         "ExploratoryCriteria",
         "ExploratoryFeedbackCriteria",
+        "ProblemFeedbackCriteria",  # 2026-12-14: required targets, improvements and guards
+        "TargetProgressBinding",  # ADR-076 v2: frozen per-target obligations
+        "BoundProblemFeedbackCriteria",
         "AssessmentMode",
         "CheckStatus",
         "Verdict",
@@ -673,7 +737,12 @@ INVENTORY = {
         "EvidenceUnavailable",
         "EvidenceMatch",
     ),
-    "verification_assessment": ("ConditionMeasurement", "VerificationAssessment", "validate_condition_measurements"),
+    "verification_assessment": (
+        "ConditionMeasurement",
+        "VerificationAssessment",
+        "validate_condition_measurements",
+        "TargetedVerificationAssessment",
+    ),
     "verification_routing": ("VerificationRoute",),
     "acceptance": (
         "AcceptedReference",
@@ -708,6 +777,7 @@ INVENTORY = {
     "rendering": (
         "ExecutionWorkspace",
         "CandidateIdentity",
+        "RenderDucking",  # D1 step 3, ADR-074
         "RenderPlan",
         "RenderEvidence",
         "RenderedCandidate",
@@ -775,6 +845,32 @@ INVENTORY = {
 
 MUTABLE_TYPES = {"list", "dict", "set", "bytearray", "List", "Dict", "Set", "MutableMapping", "MutableSequence"}
 ARRAY_PREFIXES = ("numpy", "np.", "ndarray")
+
+
+# Explicit public record inventory for the approved increment.
+INVENTORY["musical_context"] = (
+    "GenreFamily",
+    "ContextStatus",
+    "ContextKind",
+    "ContextScope",
+    "GenreStyle",
+    "ProjectTempo",
+    "SectionLabel",
+    "MusicalRole",
+    "MusicalPriority",
+    "ProducerIntent",
+    "ConstraintLink",
+    "MusicalAssertion",
+    "ContextFact",
+    "StructuredMusicalContext",
+)
+INVENTORY["controller_assessment"] = (
+    "AssessmentStatus",
+    "ActionBasis",
+    "ControllerAssessment",
+    "ControllerAssessmentSet",
+)
+INVENTORY["ducking"] = (*INVENTORY["ducking"], "ProcessingControlEvidence")
 
 
 def _top_level_definitions(path: Path) -> set[str]:

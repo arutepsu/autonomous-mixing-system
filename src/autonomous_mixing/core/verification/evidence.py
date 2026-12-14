@@ -60,7 +60,13 @@ def match_evidence(definition: MeasurementDefinition, evidence: StateEvidence) -
     state = evidence.state
     checkpoint = state.audio
     try:
-        validate_observation_sources(observation, checkpoint.artifacts, checkpoint, state.snapshot)
+        validate_observation_sources(
+            observation,
+            checkpoint.artifacts,
+            checkpoint,
+            state.snapshot,
+            processing_inputs=tuple(g.input_artifact for g in state.processing.track_gains),
+        )
     except ValueError as error:
         return EvidenceUnavailable(Code.INVALID_SOURCE, f"observation {observation.observation_id}: {error}")
     sources = [checkpoint.artifact_for(artifact_id) for artifact_id in observation.artifact_ids]

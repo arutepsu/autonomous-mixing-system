@@ -5,6 +5,7 @@ from datetime import datetime
 
 from autonomous_mixing.core.records.identifiers import ContextId, TrackId
 from autonomous_mixing.core.records.invariants import require_instance, require_text, require_tuple_of, require_utc
+from autonomous_mixing.core.records.musical_context import ContextKind, StructuredMusicalContext
 from autonomous_mixing.core.records.project import ProjectSnapshot
 
 
@@ -59,10 +60,13 @@ class MusicalContext:
     track_roles: tuple[TrackRole, ...]
     preferences: tuple[ContextPreference, ...]
     protected_track_ids: frozenset[TrackId]
+    structured: StructuredMusicalContext | None = None
 
     def __post_init__(self) -> None:
         require_instance(self.context_id, ContextId, "MusicalContext.context_id")
         require_text(self.version, "MusicalContext.version")
+        if self.structured is not None:
+            require_instance(self.structured, StructuredMusicalContext, "structured context")
         require_tuple_of(self.track_roles, TrackRole, "MusicalContext.track_roles", nonempty=False, distinct=False)
         assigned = [role.track_id for role in self.track_roles]
         if len(set(assigned)) != len(assigned):
@@ -83,7 +87,42 @@ class MusicalContext:
         return None
 
     def validate_against(self, snapshot: ProjectSnapshot) -> None:
+        if self.structured is not None:
+            self.structured.validate_against(snapshot)
         snapshot.require_known_tracks(tuple(r.track_id for r in self.track_roles), "MusicalContext.track_roles")
         for preference in self.preferences:
             snapshot.require_known_tracks(preference.track_ids, "MusicalContext.preferences")
         snapshot.require_known_tracks(self.protected_track_ids, "MusicalContext.protected_track_ids")
+
+    def role_candidates(self, role: str, scope=None) -> tuple[TrackId, ...]:
+        if self.structured is None:
+            return tuple(
+                r.track_id
+                for r in self.track_roles
+                if r.role == role and (scope is None or r.track_id in scope.track_ids)
+            )
+        # Absence is not an explicit unknown. Only applicable typed role facts affect legacy assignments.
+        applicable = tuple(
+            f
+            for f in self.structured.facts
+            if f.kind is ContextKind.ROLE
+            and (scope is None or set(f.scope.track_ids) & set(scope.track_ids))
+            and (f.scope.time_range is None or scope is not None and f.scope.time_range == scope.time_range)
+            and (
+                f.scope.frequency_range is None
+                or scope is not None
+                and f.scope.frequency_range == scope.frequency_range
+            )
+        )
+        typed = StructuredMusicalContext(applicable)
+        candidates = list(typed.role_candidates(role, scope))
+        declared = {t for f in applicable for t in f.scope.track_ids}
+        for entry in self.track_roles:
+            if scope is not None and entry.track_id not in scope.track_ids:
+                continue
+            if entry.track_id in declared:
+                if entry.track_id not in typed.role_candidates(entry.role, scope):
+                    raise ValueError("legacy and structured role declarations conflict")
+            elif entry.role == role:
+                candidates.append(entry.track_id)
+        return tuple(dict.fromkeys(candidates))

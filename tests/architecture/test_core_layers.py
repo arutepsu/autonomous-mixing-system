@@ -36,6 +36,7 @@ ALLOWED_PACKAGES = {
 BEHAVIOR_INVENTORY = {
     "loop.objective_calculation": ("calculate_objective_gain", "project_objective_gain"),  # C1, 2026-12-10
     "ports.decision_evidence": ("DecisionEvidenceSource",),
+    "ports.objective_calculation": ("ObjectiveGainCalculator",),  # C2b, 2026-12-11: read-only calculation port
     "diagnosis.masking": (
         "diagnose_masking",
         "diagnose_experimental_masking",
@@ -117,6 +118,8 @@ BEHAVIOR_INVENTORY = {
     "ports.decision_audit": ("DecisionAuditTrail", "permits_dispatch"),  # R3 decision packet/audit, 2026-11-22
     "ports.rendering": ("Renderer", "validate_rendered_candidate"),
     "ports.daw": ("DawParameterController", "validate_daw_inspection", "validate_daw_apply_outcome"),  # 2026-11-18
+    # P1 (ADR-072, 2026-12-11): one native plugin slot state; separate from the fader port
+    "ports.daw_plugin": ("DawPluginController", "validate_daw_plugin_inspection", "validate_daw_plugin_outcome"),
     "ports.daw_recovery": (  # recovery and reconciliation plan, 2026-11-18
         "DawRecoveryController",
         "validate_daw_restore_outcome",

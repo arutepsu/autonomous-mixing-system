@@ -9,6 +9,7 @@ from datetime import datetime
 
 from autonomous_mixing.core.records.artifacts import ArtifactKind, AudioArtifact
 from autonomous_mixing.core.records.daw_binding import DawFaderReading, DawTrackBinding
+from autonomous_mixing.core.records.ducking import ProjectDuckingState
 from autonomous_mixing.core.records.equalization import ProjectEqState
 from autonomous_mixing.core.records.identifiers import ArtifactId, CheckpointId, ProjectId, Revision, TrackId
 from autonomous_mixing.core.records.invariants import (
@@ -250,6 +251,9 @@ class ProjectState:
     # Bounded-EQ plan E2b (ADR-061 allowlist): offline bell-EQ slots; None is no EQ on any track. A DAW-controlled
     # state never carries EQ (native EQ is E4). Offline execution preserves these slots (E2c).
     equalization: ProjectEqState | None = None
+    # ADR-074 (Proposed): offline Kick-controlled ducking slots; None is no ducking. Trailing optional, allowlisted in
+    # the record codec, so every existing state keeps its bytes. A DAW-controlled state never carries ducking.
+    ducking: ProjectDuckingState | None = None
 
     def __post_init__(self) -> None:
         require_instance(self.snapshot, ProjectSnapshot, "ProjectState.snapshot")
@@ -262,6 +266,8 @@ class ProjectState:
             self.daw.validate_against(self.snapshot)
         if self.equalization is not None:
             self._validate_equalization(self.equalization)
+        if self.ducking is not None:
+            self._validate_ducking(self.ducking)
         for gain in self.processing.track_gains:
             member = self.audio.artifact_for(gain.input_artifact.artifact_id)
             if member is not None and member != gain.input_artifact:
@@ -280,6 +286,20 @@ class ProjectState:
         missing = sorted(str(t) for t in equalization.track_ids - gained)
         if missing:
             raise ValueError(f"EQ tracks need an explicit gain state (their fixed input): {', '.join(missing)}")
+
+    def _validate_ducking(self, ducking: ProjectDuckingState) -> None:
+        require_instance(ducking, ProjectDuckingState, "ProjectState.ducking")
+        if self.daw is not None:
+            raise ValueError("a DAW-controlled state cannot carry offline ducking state")
+        if (ducking.project_id, ducking.revision) != (self.snapshot.project_id, self.snapshot.revision):
+            raise ValueError("ducking state does not match the snapshot's project and revision")
+        self.snapshot.require_known_tracks(ducking.track_ids, "ProjectState.ducking")
+        gained = {gain.track_id for gain in self.processing.track_gains}
+        missing = sorted(str(t) for t in ducking.track_ids - gained)
+        if missing:
+            raise ValueError(
+                f"ducking targets and controls need an explicit gain state (their fixed input): {', '.join(missing)}"
+            )
 
     @property
     def project_id(self) -> ProjectId:

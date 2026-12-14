@@ -1,8 +1,9 @@
 """Reference checks between a run, its configuration and a correction attempt."""
 
-from autonomous_mixing.core.loop.transitions import validate_gain_execution
+from autonomous_mixing.core.loop.transitions import action_target_track, validate_gain_execution
 from autonomous_mixing.core.records.actions import Action, SetTrackGain
 from autonomous_mixing.core.records.decision import ACTION_PROPOSALS, Decision
+from autonomous_mixing.core.records.ducking import SetTrackDucking
 from autonomous_mixing.core.records.equalization import SetTrackBellEq
 from autonomous_mixing.core.records.project import ProjectState
 from autonomous_mixing.core.records.run import CorrectionAttempt, RunRecord
@@ -12,7 +13,7 @@ from autonomous_mixing.core.verification.consistency import validate_verificatio
 def _validate_candidate_gain_change(before: ProjectState, candidate: ProjectState, action: Action) -> None:
     """Require exactly the requested gain or bell-slot change, preserving every other setting and input."""
     operation = action.operation
-    target = operation.track_id
+    target = action_target_track(action)
     before_gains = {gain.track_id: gain for gain in before.processing.track_gains}
     candidate_gains = {gain.track_id: gain for gain in candidate.processing.track_gains}
     if target not in before_gains or target not in candidate_gains:
@@ -36,6 +37,16 @@ def _validate_candidate_gain_change(before: ProjectState, candidate: ProjectStat
     actual_eq = {} if candidate.equalization is None else {t.track_id: t.setting for t in candidate.equalization.tracks}
     if actual_eq != expected_eq:
         raise ValueError("candidate EQ differs from the requested slot change or changes another track")
+    before_duck = {} if before.ducking is None else {t.target_track_id: t.setting for t in before.ducking.tracks}
+    expected_duck = dict(before_duck)
+    if isinstance(operation, SetTrackDucking):  # ADR-074: exactly the target slot changes
+        if operation.setting is None:
+            expected_duck.pop(target, None)
+        else:
+            expected_duck[target] = operation.setting
+    actual_duck = {} if candidate.ducking is None else {t.target_track_id: t.setting for t in candidate.ducking.tracks}
+    if actual_duck != expected_duck:
+        raise ValueError("candidate ducking differs from the requested slot change or loses another slot")
     if candidate_target.gain_db != expected_gain:
         raise ValueError(
             f"candidate gain for track {target} is {candidate_target.gain_db} dB, "

@@ -8,6 +8,7 @@ from autonomous_mixing.core.records.capabilities import (
     RendererCapabilities,
 )
 from autonomous_mixing.core.records.context import MusicalContext
+from autonomous_mixing.core.records.ducking import AvailableTrackDucking, DuckingDepthBounds
 from autonomous_mixing.core.records.equalization import AvailableTrackEq, BellEqBounds
 from autonomous_mixing.core.records.identifiers import TrackId
 from autonomous_mixing.core.records.invariants import require_instance
@@ -71,6 +72,27 @@ def build_action_capability_view(
             if all(low <= high for low, high in ranges):
                 eq_actions.append(AvailableTrackEq(track, BellEqBounds(*(v for pair in ranges for v in pair))))
 
+    # ADR-074: a ducking target is offered if offline, in scope, unprotected (a protected control is only read) and
+    # the permitted and supported depth ranges intersect; the permission's control and profile pass unchanged.
+    snapshot.require_known_tracks(
+        tuple(t for p in policy.ducking_permissions for t in (p.target_track_id, p.control_track_id)),
+        "ducking permissions",
+    )
+    ducking_actions = []
+    if renderer.ducking is not None and state.daw is None:
+        by_target = {p.target_track_id: p for p in policy.ducking_permissions}
+        for track in scope.track_ids:
+            permission = by_target.get(track)
+            if permission is None or track in context.protected_track_ids:
+                continue
+            low = max(permission.bounds.minimum_db, renderer.ducking.minimum_db)
+            high = min(permission.bounds.maximum_db, renderer.ducking.maximum_db)
+            if low <= high:
+                ducking_actions.append(
+                    AvailableTrackDucking(track, permission.control_track_id, permission.profile,
+                                          DuckingDepthBounds(low, high))
+                )  # fmt: skip
+
     permissions: dict[TrackId, TrackGainPermission] = {p.track_id: p for p in policy.gain_permissions}
     supported = renderer.gain_bounds
     actions: list[AvailableTrackGain] = []
@@ -95,4 +117,5 @@ def build_action_capability_view(
         scope=scope,
         gain_actions=tuple(actions),
         eq_actions=tuple(eq_actions),
+        ducking_actions=tuple(ducking_actions),
     )

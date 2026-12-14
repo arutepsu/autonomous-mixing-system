@@ -43,7 +43,22 @@ def validate_analysis_response(request: AnalysisRequest, response: AnalysisRespo
     for observation in response.observations:
         label = f"observation {observation.observation_id}"
         audio, snapshot = request.state.audio, request.state.snapshot
-        validate_observation_sources(observation, audio.artifacts, audio, snapshot)
+        validate_observation_sources(
+            observation,
+            audio.artifacts,
+            audio,
+            snapshot,
+            processing_inputs=tuple(g.input_artifact for g in request.state.processing.track_gains),
+        )
+        if observation.processing_control is not None:
+            dependency = observation.processing_control
+            if not any(
+                p.control_track_id == dependency.control_input.source_track_ids[0]
+                and p.target_track_id in observation.scope.track_ids
+                and p.profile == dependency.profile
+                for p in request.processing_controls
+            ):
+                raise ValueError("processing-control observation differs from the declared pair/profile")
         if observation.analysis_spec != request.specification.ref:
             raise ValueError(f"{label} uses analysis spec {observation.analysis_spec}, not the requested one")
         if observation.metric not in requested:

@@ -11,6 +11,7 @@ from enum import Enum
 
 from autonomous_mixing.core.records.artifacts import AudioArtifact
 from autonomous_mixing.core.records.daw_binding import DawFaderReading, DawTrackBinding
+from autonomous_mixing.core.records.ducking import SetTrackDucking
 from autonomous_mixing.core.records.equalization import SetTrackBellEq
 from autonomous_mixing.core.records.identifiers import (
     ActionId,
@@ -42,13 +43,15 @@ class Action:
     action_id: ActionId
     project_id: ProjectId
     expected_revision: Revision
-    operation: SetTrackGain | SetTrackBellEq
+    # ADR-074 (Proposed), D1 step 2: SetTrackDucking has target/control IDs and deliberately no ``track_id``, so any
+    # code path without an explicit ducking branch fails instead of treating it as a gain change.
+    operation: SetTrackGain | SetTrackBellEq | SetTrackDucking
 
     def __post_init__(self) -> None:
         require_instance(self.action_id, ActionId, "Action.action_id")
         require_instance(self.project_id, ProjectId, "Action.project_id")
         require_instance(self.expected_revision, Revision, "Action.expected_revision")
-        require_instance(self.operation, (SetTrackGain, SetTrackBellEq), "Action.operation")
+        require_instance(self.operation, (SetTrackGain, SetTrackBellEq, SetTrackDucking), "Action.operation")
 
 
 class ExecutionStatus(Enum):
